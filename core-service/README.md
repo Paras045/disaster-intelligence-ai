@@ -70,6 +70,28 @@ for local development only and must be replaced outside a local environment.
 
 The initial Flyway schema is in `src/main/resources/db/migration/V1__initial_schema.sql`.
 
+## Notifications and scheduled alerts
+
+The V4 migration adds optional `foodPacketsCurrent`, `foodPacketsCapacity`,
+`medicalKitsCurrent`, and `medicalKitsCapacity` shelter fields. Current stock
+and capacity are nonnegative, and current stock cannot exceed a supplied
+capacity. The alert job skips an inventory when either value is missing or
+capacity is zero; it uses `ALERTS_LOW_STOCK_THRESHOLD` (default `0.15`).
+
+Every 10 minutes, the scheduler creates de-duplicated alerts for low shelter
+stock, CRITICAL incidents still in `SOS_RECEIVED` after
+`ALERTS_CRITICAL_UNACKNOWLEDGED_AFTER` (default `PT15M`), and stations whose
+discharge forecast for tomorrow has a HIGH risk level. Forecast alerts say
+"model-based advisory" and explicitly do not claim to be flood predictions.
+Alerts clear when the corresponding condition is known to have ended.
+
+Development uses `LoggingNotificationService`. Set
+`NOTIFICATIONS_SNS_SES_ENABLED=true`, `ALERTS_SNS_TOPIC_ARN`,
+`ALERTS_SES_FROM_EMAIL`, and `ALERTS_SES_TO_EMAIL` to use the SNS and SES
+implementation. Compose points that implementation at LocalStack by default;
+set `NOTIFICATIONS_SNS_SES_ENDPOINT` to an empty value to use AWS endpoints
+and the default AWS credential provider.
+
 ## Analytics integration
 
 Flyway migration V3 imports the 93 river stations and adds an `analytics_snapshot`

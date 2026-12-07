@@ -17,6 +17,22 @@ analytics-service:
   connect-timeout: ${ANALYTICS_CONNECT_TIMEOUT:2s}
   read-timeout: ${ANALYTICS_READ_TIMEOUT:3s}
 
+alerts:
+  low-stock-threshold: ${ALERTS_LOW_STOCK_THRESHOLD:0.15}
+  critical-unacknowledged-after: ${ALERTS_CRITICAL_UNACKNOWLEDGED_AFTER:PT15M}
+  schedule-interval-ms: ${ALERTS_SCHEDULE_INTERVAL_MS:600000}
+
+notifications:
+  sns-ses:
+    enabled: ${NOTIFICATIONS_SNS_SES_ENABLED:false}
+    endpoint: ${NOTIFICATIONS_SNS_SES_ENDPOINT:http://localstack:4566}
+    region: ${AWS_DEFAULT_REGION:us-east-1}
+    access-key: ${AWS_ACCESS_KEY_ID:test}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:test}
+    topic-arn: ${ALERTS_SNS_TOPIC_ARN:}
+    from-email: ${ALERTS_SES_FROM_EMAIL:}
+    to-email: ${ALERTS_SES_TO_EMAIL:}
+
 frontend:
   allowed-origin: ${FRONTEND_ALLOWED_ORIGIN:http://localhost:5173}
 

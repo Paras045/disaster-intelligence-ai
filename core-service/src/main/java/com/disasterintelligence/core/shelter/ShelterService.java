@@ -40,7 +40,11 @@ public class ShelterService {
                 point(request),
                 request.capacity(),
                 request.availableBeds(),
-                request.managerId()
+                request.managerId(),
+                request.foodPacketsCurrent(),
+                request.foodPacketsCapacity(),
+                request.medicalKitsCurrent(),
+                request.medicalKitsCapacity()
         );
         return toResponse(shelters.save(shelter));
     }
@@ -54,7 +58,11 @@ public class ShelterService {
                 point(request),
                 request.capacity(),
                 request.availableBeds(),
-                request.managerId()
+                request.managerId(),
+                request.foodPacketsCurrent(),
+                request.foodPacketsCapacity(),
+                request.medicalKitsCurrent(),
+                request.medicalKitsCapacity()
         );
         return toResponse(shelter);
     }
@@ -118,7 +126,11 @@ public class ShelterService {
                 location.getX(),
                 shelter.getCapacity(),
                 shelter.getAvailableBeds(),
-                shelter.getManagerId()
+                shelter.getManagerId(),
+                shelter.getFoodPacketsCurrent(),
+                shelter.getFoodPacketsCapacity(),
+                shelter.getMedicalKitsCurrent(),
+                shelter.getMedicalKitsCapacity()
         );
     }
 }

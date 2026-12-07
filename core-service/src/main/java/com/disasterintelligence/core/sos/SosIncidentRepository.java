@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public interface SosIncidentRepository extends JpaRepository<SosIncident, UUID> {
@@ -39,5 +41,11 @@ public interface SosIncidentRepository extends JpaRepository<SosIncident, UUID> 
             @Param("longitude") double longitude,
             @Param("latitude") double latitude,
             @Param("radiusMeters") double radiusMeters
+    );
+
+    List<SosIncident> findByStatusAndUrgencyAndCreatedAtBefore(
+            String status,
+            SosUrgency urgency,
+            Instant createdAt
     );
 }

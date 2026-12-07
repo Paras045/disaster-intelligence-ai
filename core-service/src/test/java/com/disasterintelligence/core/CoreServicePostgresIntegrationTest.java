@@ -3,6 +3,7 @@ package com.disasterintelligence.core;
 import com.disasterintelligence.core.auth.AuthRequest;
 import com.disasterintelligence.core.auth.AuthResponse;
 import com.disasterintelligence.core.auth.JwtTokenService;
+import com.disasterintelligence.core.alerts.AlertRepository;
 import com.disasterintelligence.core.shelter.Shelter;
 import com.disasterintelligence.core.shelter.ShelterRepository;
 import com.disasterintelligence.core.shelter.ShelterRequest;
@@ -42,6 +43,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -91,6 +93,9 @@ class CoreServicePostgresIntegrationTest {
     private ShelterRepository shelterRepository;
 
     @Autowired
+    private AlertRepository alertRepository;
+
+    @Autowired
     private SosReportProcessor sosReportProcessor;
 
     @Autowired
@@ -135,6 +140,46 @@ class CoreServicePostgresIntegrationTest {
                 Integer.class
         );
         assertEquals(93, stationCount);
+    }
+
+    @Test
+    void activeAlertDedupeKeyAllowsOnlyOneAlertRow() {
+        UUID alertId = UUID.randomUUID();
+        String dedupeKey = "test-alert:" + UUID.randomUUID();
+        Instant issuedAt = Instant.parse("2026-12-07T10:00:00Z");
+        int firstInsert = alertRepository.insertActiveIfAbsent(
+                alertId,
+                "Test alert",
+                "Test description",
+                "WARNING",
+                -0.1,
+                51.5,
+                issuedAt,
+                "TEST_ALERT",
+                dedupeKey
+        );
+        int duplicateInsert = alertRepository.insertActiveIfAbsent(
+                UUID.randomUUID(),
+                "Duplicate test alert",
+                "Duplicate test description",
+                "WARNING",
+                -0.1,
+                51.5,
+                issuedAt,
+                "TEST_ALERT",
+                dedupeKey
+        );
+
+        assertEquals(1, firstInsert);
+        assertEquals(0, duplicateInsert);
+        assertEquals(
+                1,
+                jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM alerts WHERE dedupe_key = ?",
+                        Integer.class,
+                        dedupeKey
+                )
+        );
     }
 
     @Test
@@ -220,7 +265,11 @@ class CoreServicePostgresIntegrationTest {
                 BigDecimal.valueOf(-0.1),
                 20,
                 10,
-                null
+                null,
+                14,
+                100,
+                2,
+                20
         );
         String json = objectMapper.writeValueAsString(request);
         MvcResult created = mockMvc.perform(post("/api/shelters")
@@ -229,6 +278,8 @@ class CoreServicePostgresIntegrationTest {
                         .content(json))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.availableBeds").value(10))
+                .andExpect(jsonPath("$.foodPacketsCurrent").value(14))
+                .andExpect(jsonPath("$.medicalKitsCapacity").value(20))
                 .andReturn();
         UUID id = UUID.fromString(objectMapper.readTree(
                 created.getResponse().getContentAsString()).path("id").asText());
@@ -245,18 +296,47 @@ class CoreServicePostgresIntegrationTest {
                 BigDecimal.valueOf(-0.1),
                 20,
                 9,
-                null
+                null,
+                15,
+                100,
+                3,
+                20
         );
         mockMvc.perform(put("/api/shelters/{id}", id)
                         .with(user("manager").roles("SHELTER_MANAGER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updatedRequest)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.availableBeds").value(9));
+                .andExpect(jsonPath("$.availableBeds").value(9))
+                .andExpect(jsonPath("$.foodPacketsCurrent").value(15))
+                .andExpect(jsonPath("$.medicalKitsCurrent").value(3));
 
         mockMvc.perform(delete("/api/shelters/{id}", id)
                         .with(user("manager").roles("SHELTER_MANAGER")))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void shelterManagerCannotExceedDeclaredKitCapacity() throws Exception {
+        ShelterRequest request = new ShelterRequest(
+                "Invalid inventory shelter",
+                "3 Test Street",
+                BigDecimal.valueOf(51.5),
+                BigDecimal.valueOf(-0.1),
+                20,
+                10,
+                null,
+                101,
+                100,
+                null,
+                null
+        );
+        mockMvc.perform(post("/api/shelters")
+                        .with(user("manager").roles("SHELTER_MANAGER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     @Test

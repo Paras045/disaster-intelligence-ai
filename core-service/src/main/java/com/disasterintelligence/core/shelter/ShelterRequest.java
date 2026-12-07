@@ -1,5 +1,7 @@
 package com.disasterintelligence.core.shelter;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
@@ -17,6 +19,25 @@ public record ShelterRequest(
         @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") BigDecimal longitude,
         @NotNull @Min(0) Integer capacity,
         @NotNull @Min(0) Integer availableBeds,
-        UUID managerId
+        UUID managerId,
+        @Min(0) Integer foodPacketsCurrent,
+        @Min(0) Integer foodPacketsCapacity,
+        @Min(0) Integer medicalKitsCurrent,
+        @Min(0) Integer medicalKitsCapacity
 ) {
+    @AssertTrue(message = "foodPacketsCurrent must not exceed foodPacketsCapacity")
+    @JsonIgnore
+    public boolean isFoodPacketsWithinCapacity() {
+        return foodPacketsCurrent == null
+                || foodPacketsCapacity == null
+                || foodPacketsCurrent <= foodPacketsCapacity;
+    }
+
+    @AssertTrue(message = "medicalKitsCurrent must not exceed medicalKitsCapacity")
+    @JsonIgnore
+    public boolean isMedicalKitsWithinCapacity() {
+        return medicalKitsCurrent == null
+                || medicalKitsCapacity == null
+                || medicalKitsCurrent <= medicalKitsCapacity;
+    }
 }

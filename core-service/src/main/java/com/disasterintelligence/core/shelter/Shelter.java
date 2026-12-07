@@ -39,6 +39,18 @@ public class Shelter {
     @Column(name = "manager_id")
     private UUID managerId;
 
+    @Column(name = "food_packets_current")
+    private Integer foodPacketsCurrent;
+
+    @Column(name = "food_packets_capacity")
+    private Integer foodPacketsCapacity;
+
+    @Column(name = "medical_kits_current")
+    private Integer medicalKitsCurrent;
+
+    @Column(name = "medical_kits_capacity")
+    private Integer medicalKitsCapacity;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -56,8 +68,34 @@ public class Shelter {
             int availableBeds,
             UUID managerId
     ) {
+        this(name, address, location, capacity, availableBeds, managerId, null, null, null, null);
+    }
+
+    public Shelter(
+            String name,
+            String address,
+            Point location,
+            int capacity,
+            int availableBeds,
+            UUID managerId,
+            Integer foodPacketsCurrent,
+            Integer foodPacketsCapacity,
+            Integer medicalKitsCurrent,
+            Integer medicalKitsCapacity
+    ) {
         this.id = UUID.randomUUID();
-        updateDetails(name, address, location, capacity, availableBeds, managerId);
+        updateDetails(
+                name,
+                address,
+                location,
+                capacity,
+                availableBeds,
+                managerId,
+                foodPacketsCurrent,
+                foodPacketsCapacity,
+                medicalKitsCurrent,
+                medicalKitsCapacity
+        );
     }
 
     public void updateDetails(
@@ -68,12 +106,42 @@ public class Shelter {
             int availableBeds,
             UUID managerId
     ) {
+        updateDetails(
+                name,
+                address,
+                location,
+                capacity,
+                availableBeds,
+                managerId,
+                foodPacketsCurrent,
+                foodPacketsCapacity,
+                medicalKitsCurrent,
+                medicalKitsCapacity
+        );
+    }
+
+    public void updateDetails(
+            String name,
+            String address,
+            Point location,
+            int capacity,
+            int availableBeds,
+            UUID managerId,
+            Integer foodPacketsCurrent,
+            Integer foodPacketsCapacity,
+            Integer medicalKitsCurrent,
+            Integer medicalKitsCapacity
+    ) {
         this.name = name;
         this.address = address;
         this.location = location;
         this.capacity = capacity;
         this.availableBeds = availableBeds;
         this.managerId = managerId;
+        this.foodPacketsCurrent = foodPacketsCurrent;
+        this.foodPacketsCapacity = foodPacketsCapacity;
+        this.medicalKitsCurrent = medicalKitsCurrent;
+        this.medicalKitsCapacity = medicalKitsCapacity;
     }
 
     public void reserveBeds(int count) {
@@ -118,5 +186,21 @@ public class Shelter {
 
     public UUID getManagerId() {
         return managerId;
+    }
+
+    public Integer getFoodPacketsCurrent() {
+        return foodPacketsCurrent;
+    }
+
+    public Integer getFoodPacketsCapacity() {
+        return foodPacketsCapacity;
+    }
+
+    public Integer getMedicalKitsCurrent() {
+        return medicalKitsCurrent;
+    }
+
+    public Integer getMedicalKitsCapacity() {
+        return medicalKitsCapacity;
     }
 }

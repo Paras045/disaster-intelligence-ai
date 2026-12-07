@@ -10,6 +10,10 @@ public record ShelterResponse(
         double longitude,
         int capacity,
         int availableBeds,
-        UUID managerId
+        UUID managerId,
+        Integer foodPacketsCurrent,
+        Integer foodPacketsCapacity,
+        Integer medicalKitsCurrent,
+        Integer medicalKitsCapacity
 ) {
 }
