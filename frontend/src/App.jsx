@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+ import { useEffect, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +28,7 @@ import {
 import RainfallAnalysis from './RainfallAnalysis'
 import RiverMonitoring from './RiverMonitoring'
 import StationMap from './StationMap'
+import { apiFetch } from './apiClient'
 import './App.css'
 
 const navigationItems = [
@@ -538,15 +539,15 @@ function App() {
     async function fetchDashboardData() {
       try {
         const endpoints = [
-          'http://127.0.0.1:8000/api/summary',
-          'http://127.0.0.1:8000/api/discharge/recent?limit=5',
-          'http://127.0.0.1:8000/api/rainfall/summary',
-          'http://127.0.0.1:8000/api/rainfall/monthly',
-          'http://127.0.0.1:8000/api/rainfall/daily',
+          '/api/analytics/summary',
+          '/api/analytics/discharge/recent?limit=5',
+          '/api/analytics/rainfall/summary',
+          '/api/analytics/rainfall/monthly',
+          '/api/analytics/rainfall/daily',
         ]
         const responses = await Promise.all(
           endpoints.map((url) =>
-            fetch(url, { signal: controller.signal }),
+            apiFetch(url, { signal: controller.signal }),
           ),
         )
 

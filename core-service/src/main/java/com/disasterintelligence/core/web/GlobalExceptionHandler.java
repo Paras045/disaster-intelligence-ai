@@ -4,6 +4,7 @@ import com.disasterintelligence.core.auth.EmailAlreadyRegisteredException;
 import com.disasterintelligence.core.auth.InvalidCredentialsException;
 import com.disasterintelligence.core.auth.InvalidPasswordException;
 import com.disasterintelligence.core.auth.InvalidRefreshTokenException;
+import com.disasterintelligence.core.analytics.AnalyticsServiceUnavailableException;
 import com.disasterintelligence.core.shelter.InsufficientBedsException;
 import com.disasterintelligence.core.shelter.ShelterNotFoundException;
 import com.disasterintelligence.core.sos.IllegalSosStatusTransitionException;
@@ -154,6 +155,17 @@ public class GlobalExceptionHandler {
                 HttpStatus.SERVICE_UNAVAILABLE,
                 "SOS_QUEUE_UNAVAILABLE",
                 "SOS reports cannot be queued right now",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(AnalyticsServiceUnavailableException.class)
+    public ResponseEntity<ApiError> handleAnalyticsUnavailable(WebRequest request) {
+        return response(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "ANALYTICS_UNAVAILABLE",
+                "Analytics service is temporarily unavailable; retry shortly",
                 request,
                 Map.of()
         );

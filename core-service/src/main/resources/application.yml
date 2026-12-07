@@ -12,6 +12,14 @@ spring:
   flyway:
     enabled: true
 
+analytics-service:
+  base-url: ${ANALYTICS_SERVICE_URL:http://analytics-service:8000}
+  connect-timeout: ${ANALYTICS_CONNECT_TIMEOUT:2s}
+  read-timeout: ${ANALYTICS_READ_TIMEOUT:3s}
+
+frontend:
+  allowed-origin: ${FRONTEND_ALLOWED_ORIGIN:http://localhost:5173}
+
 security:
   jwt:
     secret: ${JWT_SECRET:dev-only-secret-replace-with-at-least-32-bytes}

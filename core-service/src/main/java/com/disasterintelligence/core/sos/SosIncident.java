@@ -13,6 +13,7 @@ import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.Point;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 @Entity
@@ -51,6 +52,10 @@ public class SosIncident {
 
     @Column(name = "assigned_team_id")
     private UUID assignedTeamId;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "analytics_snapshot", columnDefinition = "jsonb")
+    private Map<String, Object> analyticsSnapshot;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -94,6 +99,10 @@ public class SosIncident {
 
     public void assignTeam(UUID assignedTeamId) {
         this.assignedTeamId = assignedTeamId;
+    }
+
+    public void setAnalyticsSnapshot(Map<String, Object> analyticsSnapshot) {
+        this.analyticsSnapshot = analyticsSnapshot;
     }
 
     @PrePersist
@@ -142,5 +151,9 @@ public class SosIncident {
 
     public UUID getAssignedTeamId() {
         return assignedTeamId;
+    }
+
+    public Map<String, Object> getAnalyticsSnapshot() {
+        return analyticsSnapshot;
     }
 }

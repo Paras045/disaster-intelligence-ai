@@ -244,7 +244,8 @@ public class SosIncidentService {
                                 change.getChangedBy(),
                                 change.getChangedAt()
                         ))
-                        .toList()
+                        .toList(),
+                incident.getAnalyticsSnapshot()
         );
     }
 

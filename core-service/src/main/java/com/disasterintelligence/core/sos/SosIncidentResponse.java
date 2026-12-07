@@ -2,6 +2,7 @@ package com.disasterintelligence.core.sos;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public record SosIncidentResponse(
@@ -15,7 +16,8 @@ public record SosIncidentResponse(
         UUID assignedTeamId,
         List<Report> reports,
         List<StatusChange> statusHistory,
-        List<UrgencyChange> urgencyHistory
+        List<UrgencyChange> urgencyHistory,
+        Map<String, Object> analyticsSnapshot
 ) {
 
     public record Report(

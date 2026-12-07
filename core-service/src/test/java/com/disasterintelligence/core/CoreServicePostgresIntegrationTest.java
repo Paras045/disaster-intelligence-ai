@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -81,6 +82,9 @@ class CoreServicePostgresIntegrationTest {
     private MockMvc mockMvc;
 
     @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -122,6 +126,22 @@ class CoreServicePostgresIntegrationTest {
         mockMvc.perform(get("/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void migrationSeedsAllRiverStations() {
+        Integer stationCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM river_stations",
+                Integer.class
+        );
+        assertEquals(93, stationCount);
+    }
+
+    @Test
+    void analyticsProxyRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/analytics/summary"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
     @Test

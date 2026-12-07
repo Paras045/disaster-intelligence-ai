@@ -69,3 +69,21 @@ Set a random JWT secret of at least 32 bytes. The configured default secret is
 for local development only and must be replaced outside a local environment.
 
 The initial Flyway schema is in `src/main/resources/db/migration/V1__initial_schema.sql`.
+
+## Analytics integration
+
+Flyway migration V3 imports the 93 river stations and adds an `analytics_snapshot`
+JSONB column to SOS incidents. When a new incident is created, the core service
+uses the nearest seeded station to capture its latest observation and discharge
+forecast. If the analytics service is unavailable, the incident is still saved
+with an `UNAVAILABLE` snapshot status.
+
+The authenticated proxy routes are under `/api/analytics`, including
+`/summary`, `/stations`, `/stations/{stationName}`,
+`/live/stations/{stationName}`, and `/predict/stations/{stationName}`.
+Downstream connection and read timeouts default to 2 and 3 seconds and can be
+overridden with `ANALYTICS_CONNECT_TIMEOUT` and `ANALYTICS_READ_TIMEOUT`.
+Analytics is available only on the internal Compose network; the proxy returns
+`503` when the service cannot be reached. The frontend client defaults to
+`http://127.0.0.1:8080` (overridable with `VITE_API_BASE_URL`) and sends a JWT
+from the browser's `accessToken` local-storage entry.

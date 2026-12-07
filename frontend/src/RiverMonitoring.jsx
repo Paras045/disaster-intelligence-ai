@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 
 import StationMap from './StationMap'
+import { apiFetch } from './apiClient'
 
 function RiverMonitoring({ summary, recentDischarge }) {
   const [selectedStation, setSelectedStation] = useState(null)
@@ -37,8 +38,8 @@ function RiverMonitoring({ summary, recentDischarge }) {
 
       try {
         const stationName = encodeURIComponent(selectedStation.station)
-        const response = await fetch(
-          `http://127.0.0.1:8000/api/stations/${stationName}`,
+        const response = await apiFetch(
+          `/api/analytics/stations/${stationName}`,
           { signal: controller.signal },
         )
 
@@ -76,8 +77,8 @@ function RiverMonitoring({ summary, recentDischarge }) {
 
       try {
         const stationId = encodeURIComponent(selectedStation.station)
-        const response = await fetch(
-          `http://127.0.0.1:8000/live/stations/${stationId}`,
+        const response = await apiFetch(
+          `/api/analytics/live/stations/${stationId}`,
           { signal: controller.signal },
         )
 
