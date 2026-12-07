@@ -4,6 +4,9 @@ import com.disasterintelligence.core.auth.EmailAlreadyRegisteredException;
 import com.disasterintelligence.core.auth.InvalidCredentialsException;
 import com.disasterintelligence.core.auth.InvalidPasswordException;
 import com.disasterintelligence.core.auth.InvalidRefreshTokenException;
+import com.disasterintelligence.core.shelter.InsufficientBedsException;
+import com.disasterintelligence.core.shelter.ShelterNotFoundException;
+import jakarta.validation.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -78,6 +82,42 @@ public class GlobalExceptionHandler {
                 HttpStatus.CONFLICT,
                 "DATA_CONFLICT",
                 "The request conflicts with existing data",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(InsufficientBedsException.class)
+    public ResponseEntity<ApiError> handleInsufficientBeds(WebRequest request) {
+        return response(
+                HttpStatus.CONFLICT,
+                "INSUFFICIENT_BEDS",
+                "The shelter does not have enough available beds",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(ShelterNotFoundException.class)
+    public ResponseEntity<ApiError> handleShelterNotFound(WebRequest request) {
+        return response(
+                HttpStatus.NOT_FOUND,
+                "SHELTER_NOT_FOUND",
+                "The requested shelter was not found",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler({
+            HandlerMethodValidationException.class,
+            ConstraintViolationException.class
+    })
+    public ResponseEntity<ApiError> handleMethodValidation(WebRequest request) {
+        return response(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Request validation failed",
                 request,
                 Map.of()
         );
