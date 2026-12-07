@@ -109,3 +109,11 @@ Analytics is available only on the internal Compose network; the proxy returns
 `503` when the service cannot be reached. The frontend client defaults to
 `http://127.0.0.1:8080` (overridable with `VITE_API_BASE_URL`) and sends a JWT
 from the browser's `accessToken` local-storage entry.
+
+## AWS demo deployment
+
+The low-cost AWS demo stack, GitHub Actions workflow, one-time AWS setup,
+live-URL command, limitations, and teardown steps are documented in the
+[deployment README](../infra/README.md). AWS credentials are supplied through
+GitHub OIDC and the EC2 instance profile; application secrets are read from
+AWS Secrets Manager. Do not copy the local development defaults into AWS.

@@ -21,7 +21,8 @@ services:
 
   analytics-service:
     build:
-      context: ../analytics-service
+      context: ..
+      dockerfile: analytics-service/Dockerfile
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-disaster}:${POSTGRES_PASSWORD:-localdev}@database:5432/${POSTGRES_DB:-disaster_intelligence}
     volumes:

@@ -1,0 +1,261 @@
+name: CI and demo deployment
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analytics-tests:
+    name: Analytics pytest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            analytics-service/requirements-dev.txt
+            analytics-service/requirements-api.txt
+
+      - name: Install test dependencies
+        run: python -m pip install -r analytics-service/requirements-dev.txt
+
+      - name: Run analytics tests
+        working-directory: analytics-service
+        run: python -m pytest -q
+
+  core-tests:
+    name: Core-service JUnit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run JUnit and Testcontainers tests
+        working-directory: core-service
+        run: mvn --batch-mode --no-transfer-progress test
+
+  frontend-checks:
+    name: Frontend lint and production build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+  deploy-demo:
+    name: Build and deploy demo
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - analytics-tests
+      - core-tests
+      - frontend-checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify deployment configuration
+        shell: bash
+        run: |
+          test -n "$TF_STATE_BUCKET" || { echo "Configure repository variable TF_STATE_BUCKET." >&2; exit 1; }
+          test -n "$AWS_DEPLOY_ROLE_ARN" || { echo "Configure repository variable AWS_DEPLOY_ROLE_ARN." >&2; exit 1; }
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Initialize existing deployment state
+        working-directory: infra/terraform
+        run: >-
+          terraform init -input=false
+          -backend-config="bucket=${TF_STATE_BUCKET}"
+          -backend-config="key=disaster-intelligence-demo/terraform.tfstate"
+          -backend-config="region=${AWS_REGION}"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Read deployed infrastructure outputs
+        id: infra
+        working-directory: infra/terraform
+        shell: bash
+        run: |
+          terraform output -json > "$RUNNER_TEMP/terraform-outputs.json"
+          output() { jq -er --arg name "$1" '.[$name].value' "$RUNNER_TEMP/terraform-outputs.json"; }
+          echo "account_id=$(output aws_account_id)" >> "$GITHUB_OUTPUT"
+          echo "region=$(output aws_region)" >> "$GITHUB_OUTPUT"
+          echo "core_repository=$(output core_ecr_repository_url)" >> "$GITHUB_OUTPUT"
+          echo "analytics_repository=$(output analytics_ecr_repository_url)" >> "$GITHUB_OUTPUT"
+          echo "frontend_bucket=$(output frontend_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "distribution_id=$(output cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
+          echo "distribution_domain=$(output live_url | sed 's#^https://##')" >> "$GITHUB_OUTPUT"
+          echo "instance_id=$(output application_instance_id)" >> "$GITHUB_OUTPUT"
+          echo "db_host=$(output database_endpoint)" >> "$GITHUB_OUTPUT"
+          echo "db_name=$(output database_name)" >> "$GITHUB_OUTPUT"
+          echo "db_secret_arn=$(output database_secret_arn)" >> "$GITHUB_OUTPUT"
+          echo "app_secret_arn=$(output app_config_secret_arn)" >> "$GITHUB_OUTPUT"
+          echo "sns_topic_arn=$(output alerts_topic_arn)" >> "$GITHUB_OUTPUT"
+          echo "photo_bucket=$(output photo_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "log_group=$(output cloudwatch_log_group_name)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Amazon ECR
+        shell: bash
+        run: |
+          aws ecr get-login-password --region "${{ steps.infra.outputs.region }}" |
+            docker login --username AWS --password-stdin \
+              "${{ steps.infra.outputs.account_id }}.dkr.ecr.${{ steps.infra.outputs.region }}.amazonaws.com"
+
+      - name: Build and push service images
+        shell: bash
+        run: |
+          core_image="${{ steps.infra.outputs.core_repository }}:sha-${GITHUB_SHA}"
+          analytics_image="${{ steps.infra.outputs.analytics_repository }}:sha-${GITHUB_SHA}"
+          docker build --pull -t "$core_image" core-service
+          docker build --pull -f analytics-service/Dockerfile -t "$analytics_image" .
+          docker push "$core_image"
+          docker push "$analytics_image"
+          echo "CORE_IMAGE=$core_image" >> "$GITHUB_ENV"
+          echo "ANALYTICS_IMAGE=$analytics_image" >> "$GITHUB_ENV"
+
+      - name: Build and publish frontend
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: https://${{ steps.infra.outputs.distribution_domain }}
+        run: |
+          npm ci
+          npm run build
+          aws s3 sync dist/ "s3://${{ steps.infra.outputs.frontend_bucket }}/" \
+            --delete \
+            --cache-control "public,max-age=31536000,immutable"
+          aws s3 cp dist/index.html \
+            "s3://${{ steps.infra.outputs.frontend_bucket }}/index.html" \
+            --cache-control "no-cache,no-store,must-revalidate"
+
+      - name: Wait for the application host to register with Systems Manager
+        shell: bash
+        run: |
+          for attempt in $(seq 1 60); do
+            state=$(aws ssm describe-instance-information \
+              --filters "Key=InstanceIds,Values=${{ steps.infra.outputs.instance_id }}" \
+              --query 'InstanceInformationList[0].PingStatus' \
+              --output text 2>/dev/null || true)
+            if [ "$state" = "Online" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "EC2 did not register as an online SSM managed instance." >&2
+          exit 1
+
+      - name: Deploy containers through Systems Manager
+        id: deploy
+        shell: bash
+        run: |
+          printf -v command '%q ' \
+            sudo /usr/local/bin/deploy-platform \
+            "$CORE_IMAGE" \
+            "$ANALYTICS_IMAGE" \
+            "${{ steps.infra.outputs.db_host }}" \
+            "${{ steps.infra.outputs.db_name }}" \
+            "${{ steps.infra.outputs.db_secret_arn }}" \
+            "${{ steps.infra.outputs.app_secret_arn }}" \
+            "${{ steps.infra.outputs.sns_topic_arn }}" \
+            "${{ steps.infra.outputs.photo_bucket }}" \
+            "https://${{ steps.infra.outputs.distribution_domain }}" \
+            "${{ steps.infra.outputs.log_group }}" \
+            "${{ steps.infra.outputs.region }}"
+          parameters=$(jq -cn --arg command "$command" '{commands: [$command]}')
+          command_id=$(aws ssm send-command \
+            --instance-ids "${{ steps.infra.outputs.instance_id }}" \
+            --document-name AWS-RunShellScript \
+            --parameters "$parameters" \
+            --query 'Command.CommandId' \
+            --output text)
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+          for attempt in $(seq 1 90); do
+            status=$(aws ssm get-command-invocation \
+              --command-id "$command_id" \
+              --instance-id "${{ steps.infra.outputs.instance_id }}" \
+              --query Status \
+              --output text 2>/dev/null || true)
+            case "$status" in
+              Success) exit 0 ;;
+              Failed|Cancelled|TimedOut)
+                aws ssm get-command-invocation \
+                  --command-id "$command_id" \
+                  --instance-id "${{ steps.infra.outputs.instance_id }}" \
+                  --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
+                  --output json
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+          echo "Deployment command did not finish within 15 minutes." >&2
+          exit 1
+
+      - name: Invalidate CloudFront and verify health
+        shell: bash
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ steps.infra.outputs.distribution_id }}" \
+            --paths "/*"
+          for attempt in $(seq 1 30); do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              "https://${{ steps.infra.outputs.distribution_domain }}/health" || true)
+            if [ "$status" = "200" ]; then
+              echo "Live demo: https://${{ steps.infra.outputs.distribution_domain }}"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "CloudFront health check failed after deployment." >&2
+          exit 1

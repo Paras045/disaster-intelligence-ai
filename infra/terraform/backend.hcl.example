@@ -1,0 +1,5 @@
+bucket       = "replace-with-the-private-state-bucket-name"
+key          = "disaster-intelligence-demo/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

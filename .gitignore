@@ -29,3 +29,21 @@ ml-service/datasets/processed/
 
 # Environment variables
 .env
+.env.*
+!.env.example
+
+# JavaScript dependencies and frontend build output
+node_modules/
+**/node_modules/
+frontend/dist/
+frontend/build/
+
+# Terraform local state, plugins, and secret input files
+.terraform/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+infra/terraform/backend.hcl
+infra/terraform/app-config.secret.json
