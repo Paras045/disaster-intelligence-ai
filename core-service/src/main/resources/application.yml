@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: core-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/disaster_intelligence}
+    username: ${SPRING_DATASOURCE_USERNAME:disaster}
+    password: ${SPRING_DATASOURCE_PASSWORD:localdev}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-replace-with-at-least-32-bytes}
+    access-token-ttl: PT15M
+    refresh-token-ttl: P7D
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health
+      path-mapping:
+        health: health
+  endpoint:
+    health:
+      show-details: never
