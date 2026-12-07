@@ -4,6 +4,7 @@ xarray
 matplotlib
 seaborn
 scikit-learn
+joblib
 xgboost
 jupyter
 joblib

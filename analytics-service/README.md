@@ -91,3 +91,46 @@ The Phase 1 historical rainfall/discharge datasets and live Open-Meteo values
 come from different sources and may have different bias. Any forecasting
 model must be trained and evaluated using the same source it will use at
 prediction time, or the source difference must be calibrated and documented.
+
+## Experimental river discharge forecasting
+
+The experimental forecasting pipeline predicts **river discharge values**
+one to seven days ahead. It does not predict flood occurrence or issue
+warnings. From this directory, install `requirements.txt` and
+`requirements-api.txt`, ensure PostgreSQL is available through `DATABASE_URL`,
+then run:
+
+```powershell
+python -m src.forecasting.train
+```
+
+The pipeline uses `maharashtra_river_discharge.csv` and
+`RFone_imd_rf_1x1_2024.nc`. It maps each station to the nearest rainfall grid
+cell center using haversine distance. The supplied rainfall file covers 2024
+only; dates outside that coverage and missing grid values stay missing rather
+than being treated as zero. Duplicate station-day discharge values are
+aggregated by their median.
+
+Features use observed discharge lags (1, 2, 3, and 7 days), rainfall sums for
+the preceding completed 1, 3, and 7 days, day of year, and station identity.
+Targets are exact calendar days +1 through +7. Training uses the early years
+and holds out the latest five calendar years by **target date**; random
+splitting is not used. Each horizon's HistGradientBoosting model is compared
+against persistence and a same-station seasonal average (with station/global
+average fallbacks if a station has no training data for that day of year). The
+evaluation includes MAE, RMSE, and NSE per station and horizon.
+
+Generated files are stored in `models/`: versioned `.joblib` model artifact,
+`metadata.json`, per-station/per-horizon metric tables in CSV and Markdown,
+and `MODEL_CARD.md`. The training command also creates/upserts the PostgreSQL
+`model_registry` table. Use
+`python -m src.forecasting.train --skip-registry` to train and save artifacts
+without a database connection. The model card reports baseline comparisons
+and weak station/horizon cases; these experimental results are not validated
+operational forecasts.
+
+Run the forecasting feature tests with the existing service test command:
+
+```powershell
+python -m unittest discover -s tests -v
+```
