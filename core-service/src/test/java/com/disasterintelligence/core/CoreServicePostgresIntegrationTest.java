@@ -1,9 +1,25 @@
 package com.disasterintelligence.core;
 
 import com.disasterintelligence.core.auth.AuthRequest;
+import com.disasterintelligence.core.auth.AuthResponse;
+import com.disasterintelligence.core.auth.JwtTokenService;
 import com.disasterintelligence.core.shelter.Shelter;
 import com.disasterintelligence.core.shelter.ShelterRepository;
 import com.disasterintelligence.core.shelter.ShelterRequest;
+import com.disasterintelligence.core.sos.IncidentStatusHistoryRepository;
+import com.disasterintelligence.core.sos.IncidentUrgencyHistoryRepository;
+import com.disasterintelligence.core.sos.SosCategory;
+import com.disasterintelligence.core.sos.SosIncident;
+import com.disasterintelligence.core.sos.SosIncidentRepository;
+import com.disasterintelligence.core.sos.SosIncidentStatus;
+import com.disasterintelligence.core.sos.SosQueuePublisher;
+import com.disasterintelligence.core.sos.SosReportMessage;
+import com.disasterintelligence.core.sos.SosReportProcessor;
+import com.disasterintelligence.core.sos.SosReportRepository;
+import com.disasterintelligence.core.sos.SosStatusUpdateRequest;
+import com.disasterintelligence.core.user.UserAccount;
+import com.disasterintelligence.core.user.UserRepository;
+import com.disasterintelligence.core.user.UserRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.locationtech.jts.geom.Coordinate;
@@ -17,6 +33,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -35,15 +52,20 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "sos.queue.consumer-enabled=false")
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
 class CoreServicePostgresIntegrationTest {
@@ -63,6 +85,30 @@ class CoreServicePostgresIntegrationTest {
 
     @Autowired
     private ShelterRepository shelterRepository;
+
+    @Autowired
+    private SosReportProcessor sosReportProcessor;
+
+    @Autowired
+    private SosIncidentRepository sosIncidentRepository;
+
+    @Autowired
+    private SosReportRepository sosReportRepository;
+
+    @Autowired
+    private IncidentStatusHistoryRepository incidentStatusHistoryRepository;
+
+    @Autowired
+    private IncidentUrgencyHistoryRepository incidentUrgencyHistoryRepository;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private JwtTokenService jwtTokenService;
+
+    @MockitoBean
+    private SosQueuePublisher sosQueuePublisher;
 
     @DynamicPropertySource
     static void configureDatabase(DynamicPropertyRegistry registry) {
@@ -260,6 +306,127 @@ class CoreServicePostgresIntegrationTest {
             start.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void sosReportsWithinFortyMetersMergeAndEscalateUrgency() {
+        UUID firstIncidentId = sosReportProcessor.process(report(
+                SosCategory.FOOD_WATER, 0, 0, 2, null));
+        UUID mergedIncidentId = sosReportProcessor.process(report(
+                SosCategory.FOOD_WATER, 0, 0.00036, 3, null));
+
+        assertEquals(firstIncidentId, mergedIncidentId);
+        SosIncident incident = sosIncidentRepository.findById(firstIncidentId).orElseThrow();
+        assertEquals(5L, incident.getAffectedCount());
+        assertEquals("HIGH", incident.getUrgency().name());
+        assertEquals(2, sosReportRepository.findByIncidentIdOrderByCreatedAtAsc(
+                firstIncidentId).size());
+        assertEquals(1, incidentUrgencyHistoryRepository
+                .findByIncidentIdOrderByChangedAtAsc(firstIncidentId).size());
+    }
+
+    @Test
+    void sosReportsThreeHundredMetersApartCreateSeparateIncidents() {
+        UUID firstIncidentId = sosReportProcessor.process(report(
+                SosCategory.POWER_DOWN, 0, 0, 1, null));
+        UUID secondIncidentId = sosReportProcessor.process(report(
+                SosCategory.POWER_DOWN, 0, 0.0027, 1, null));
+
+        assertNotNull(firstIncidentId);
+        assertNotNull(secondIncidentId);
+        org.junit.jupiter.api.Assertions.assertNotEquals(firstIncidentId, secondIncidentId);
+    }
+
+    @Test
+    void sosReportsOfDifferentCategoriesDoNotMerge() {
+        UUID medicalIncidentId = sosReportProcessor.process(report(
+                SosCategory.MEDICAL, 20, 20, 1, null));
+        UUID foodIncidentId = sosReportProcessor.process(report(
+                SosCategory.FOOD_WATER, 20, 20, 1, null));
+
+        org.junit.jupiter.api.Assertions.assertNotEquals(medicalIncidentId, foodIncidentId);
+    }
+
+    @Test
+    void anonymousReportIsStoredAsUnverifiedWithContactPhone() {
+        UUID incidentId = sosReportProcessor.process(report(
+                SosCategory.MEDICAL, 30, 30, 1, null));
+
+        var storedReport = sosReportRepository
+                .findByIncidentIdOrderByCreatedAtAsc(incidentId)
+                .get(0);
+        assertEquals("+15551234567", storedReport.getPhoneNumber());
+        assertTrue(storedReport.getUnverified());
+        assertNull(storedReport.getReporterId());
+    }
+
+    @Test
+    void illegalSosStatusTransitionIsRejected() throws Exception {
+        UUID incidentId = sosReportProcessor.process(report(
+                SosCategory.FOOD_WATER, 40, 40, 1, null));
+        UserAccount admin = userRepository.saveAndFlush(new UserAccount(
+                "admin-" + UUID.randomUUID() + "@example.test",
+                "test-hash",
+                UserRole.COMMAND_ADMIN
+        ));
+        AuthResponse tokens = jwtTokenService.issueFor(admin);
+
+        mockMvc.perform(patch("/api/sos/incidents/{id}/status", incidentId)
+                        .header("Authorization", "Bearer " + tokens.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SosStatusUpdateRequest(
+                                SosIncidentStatus.RESCUED,
+                                null,
+                                null
+                        ))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ILLEGAL_STATUS_TRANSITION"));
+
+        assertEquals(SosIncidentStatus.SOS_RECEIVED,
+                sosIncidentRepository.findById(incidentId).orElseThrow().getStatus());
+        assertTrue(incidentStatusHistoryRepository
+                .findByIncidentIdOrderByChangedAtAsc(incidentId).isEmpty());
+    }
+
+    @Test
+    void sosSubmissionReturnsAcceptedAfterQueueing() throws Exception {
+        mockMvc.perform(post("/api/sos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "category": "MEDICAL",
+                                  "lat": 51.5,
+                                  "lng": -0.1,
+                                  "people_in_group": 2,
+                                  "notes": "Need assistance",
+                                  "phone_number": "+15551234567"
+                                }
+                                """))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.reportId").isNotEmpty())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+
+        verify(sosQueuePublisher).publish(any(SosReportMessage.class));
+    }
+
+    private SosReportMessage report(
+            SosCategory category,
+            double latitude,
+            double longitude,
+            long peopleInGroup,
+            UUID reporterId
+    ) {
+        return new SosReportMessage(
+                UUID.randomUUID(),
+                reporterId,
+                category,
+                BigDecimal.valueOf(latitude),
+                BigDecimal.valueOf(longitude),
+                peopleInGroup,
+                "Test notes",
+                "+15551234567",
+                reporterId == null
+        );
     }
 
     private Shelter shelter(

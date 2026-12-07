@@ -6,9 +6,18 @@ import com.disasterintelligence.core.auth.InvalidPasswordException;
 import com.disasterintelligence.core.auth.InvalidRefreshTokenException;
 import com.disasterintelligence.core.shelter.InsufficientBedsException;
 import com.disasterintelligence.core.shelter.ShelterNotFoundException;
+import com.disasterintelligence.core.sos.IllegalSosStatusTransitionException;
+import com.disasterintelligence.core.sos.InvalidRescueTeamException;
+import com.disasterintelligence.core.sos.SosIncidentNotFoundException;
+import com.disasterintelligence.core.sos.SosFalseAlarmReasonRequiredException;
+import com.disasterintelligence.core.sos.SosQueueUnavailableException;
+import com.disasterintelligence.core.sos.SosRateLimitExceededException;
+import com.disasterintelligence.core.sos.SosSubmissionAuthenticationException;
+import com.disasterintelligence.core.sos.SosUrgencyChangeException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -123,9 +132,92 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler(SosRateLimitExceededException.class)
+    public ResponseEntity<ApiError> handleSosRateLimit(
+            SosRateLimitExceededException exception,
+            WebRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.retryAfterSeconds()))
+                .body(ApiError.of(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "SOS_RATE_LIMITED",
+                        "SOS report rate limit exceeded",
+                        ((ServletWebRequest) request).getRequest().getRequestURI(),
+                        Map.of()
+                ));
+    }
+
+    @ExceptionHandler(SosQueueUnavailableException.class)
+    public ResponseEntity<ApiError> handleSosQueueUnavailable(WebRequest request) {
+        return response(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "SOS_QUEUE_UNAVAILABLE",
+                "SOS reports cannot be queued right now",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(SosIncidentNotFoundException.class)
+    public ResponseEntity<ApiError> handleSosIncidentNotFound(WebRequest request) {
+        return response(
+                HttpStatus.NOT_FOUND,
+                "SOS_INCIDENT_NOT_FOUND",
+                "The requested SOS incident was not found",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(IllegalSosStatusTransitionException.class)
+    public ResponseEntity<ApiError> handleIllegalSosStatusTransition(WebRequest request) {
+        return response(
+                HttpStatus.CONFLICT,
+                "ILLEGAL_STATUS_TRANSITION",
+                "The requested SOS incident status transition is not allowed",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(InvalidRescueTeamException.class)
+    public ResponseEntity<ApiError> handleInvalidRescueTeam(WebRequest request) {
+        return response(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_RESCUE_TEAM",
+                "The assigned user is not an active rescue team member",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(SosFalseAlarmReasonRequiredException.class)
+    public ResponseEntity<ApiError> handleFalseAlarmReasonRequired(WebRequest request) {
+        return response(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "A reason note is required for a false-alarm transition",
+                request,
+                Map.of("note", "A reason note is required")
+        );
+    }
+
+    @ExceptionHandler(SosUrgencyChangeException.class)
+    public ResponseEntity<ApiError> handleSosUrgencyChange(WebRequest request) {
+        return response(
+                HttpStatus.CONFLICT,
+                "INVALID_URGENCY_CHANGE",
+                "The requested SOS incident urgency change is not allowed",
+                request,
+                Map.of()
+        );
+    }
+
     @ExceptionHandler({
             InvalidCredentialsException.class,
-            InvalidRefreshTokenException.class
+            InvalidRefreshTokenException.class,
+            SosSubmissionAuthenticationException.class
     })
     public ResponseEntity<ApiError> handleAuthenticationFailure(WebRequest request) {
         return response(

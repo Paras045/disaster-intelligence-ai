@@ -22,6 +22,34 @@ Shelter CRUD and `POST /api/shelters/{id}/reserve-beds` require the
 `SHELTER_MANAGER` or `COMMAND_ADMIN` role. Public nearby search is available at
 `GET /api/shelters/nearby?latitude=51.5&longitude=-0.1&radiusMeters=5000`.
 
+## SOS reporting
+
+`POST /sos` (also available at `/api/sos`) accepts authenticated or anonymous
+reports and returns `202` after the report is queued. A contact phone is
+required. Anonymous reports are stored as unverified; reports linked to an
+account retain that account's user ID. The endpoint is limited to 10 anonymous
+reports per IP per minute or 5 reports per authenticated user per minute.
+
+The core service creates the `sos-reports` SQS queue and its
+`sos-reports-dlq` dead-letter queue. Messages are retried up to three receives
+before SQS redrives them. When running the service on the host instead of in
+Compose, set `AWS_SQS_ENDPOINT=http://localhost:4566`; the Compose-network
+default is `http://localstack:4566`.
+
+The consumer merges reports into the nearest open incident of the same
+category when it is within 100 meters. Incident status can be read at
+`GET /sos/incidents/{id}` by a command admin or its assigned rescue team.
+Status updates use `PATCH /sos/incidents/{id}/status`; command admins
+triage and dispatch, while the assigned rescue team or a command admin can
+close a dispatched incident. False-alarm updates require a reason. Only
+command admins can manually change urgency at
+`PATCH /sos/incidents/{id}/urgency`.
+
+Urgency thresholds are in `application.yml` and are labelled
+"Prototype rules, not an official triage standard." The configured count
+thresholds are LOW 1-4, HIGH 5-9, and CRITICAL 10+; MEDICAL and TRAPPED_FLOOD
+have a HIGH minimum and become CRITICAL at 5 or more affected people.
+
 ## Tests
 
 ```powershell
@@ -30,7 +58,8 @@ mvn test
 
 Smoke tests use an in-memory database. PostgreSQL/PostGIS integration tests
 use Testcontainers and require Docker. The integration suite includes
-concurrent reservations against a shelter with limited beds.
+concurrent reservations against a shelter with limited beds and SOS report
+merging/status-transition cases.
 
 ## Configuration
 

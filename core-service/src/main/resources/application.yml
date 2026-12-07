@@ -18,6 +18,34 @@ security:
     access-token-ttl: PT15M
     refresh-token-ttl: P7D
 
+sos:
+  rate-limit:
+    anonymous-per-ip-per-minute: ${SOS_ANONYMOUS_RATE_LIMIT_PER_IP:10}
+    authenticated-per-user-per-minute: ${SOS_AUTHENTICATED_RATE_LIMIT_PER_USER:5}
+    window-seconds: 60
+  urgency:
+    label: "Prototype rules, not an official triage standard"
+    low-maximum-affected-count: 4
+    high-minimum-affected-count: 5
+    critical-minimum-affected-count: 10
+    category-critical-minimum-affected-count: 5
+    high-minimum-categories:
+      - MEDICAL
+      - TRAPPED_FLOOD
+  merge:
+    radius-meters: 100
+  queue:
+    endpoint: ${AWS_SQS_ENDPOINT:http://localstack:4566}
+    region: ${AWS_DEFAULT_REGION:us-east-1}
+    access-key: ${AWS_ACCESS_KEY_ID:test}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:test}
+    queue-name: ${SOS_QUEUE_NAME:sos-reports}
+    dead-letter-queue-name: ${SOS_DEAD_LETTER_QUEUE_NAME:sos-reports-dlq}
+    max-receive-count: 3
+    visibility-timeout-seconds: 30
+    poll-delay-milliseconds: 1000
+    consumer-enabled: ${SOS_QUEUE_CONSUMER_ENABLED:true}
+
 management:
   endpoints:
     web:
