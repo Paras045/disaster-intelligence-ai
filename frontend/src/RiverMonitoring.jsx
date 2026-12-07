@@ -16,6 +16,9 @@ function RiverMonitoring({ summary, recentDischarge }) {
   const [history, setHistory] = useState([])
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [historyError, setHistoryError] = useState('')
+  const [liveFeed, setLiveFeed] = useState(null)
+  const [loadingLiveFeed, setLoadingLiveFeed] = useState(false)
+  const [liveFeedError, setLiveFeedError] = useState('')
 
   const handleStationSelect = useCallback((station) => {
     setSelectedStation(station)
@@ -59,6 +62,49 @@ function RiverMonitoring({ summary, recentDischarge }) {
     fetchStationHistory()
     return () => controller.abort()
   }, [selectedStation])
+
+  useEffect(() => {
+    if (!selectedStation?.station) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+
+    async function fetchLiveFeed() {
+      setLoadingLiveFeed(true)
+      setLiveFeedError('')
+
+      try {
+        const stationId = encodeURIComponent(selectedStation.station)
+        const response = await fetch(
+          `http://127.0.0.1:8000/live/stations/${stationId}`,
+          { signal: controller.signal },
+        )
+
+        if (!response.ok) {
+          throw new Error('Unable to load live station data')
+        }
+
+        setLiveFeed(await response.json())
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          setLiveFeedError(error.message)
+          setLiveFeed(null)
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingLiveFeed(false)
+        }
+      }
+    }
+
+    fetchLiveFeed()
+    return () => controller.abort()
+  }, [selectedStation])
+
+  const visibleLiveFeed = liveFeed?.station_id === selectedStation?.station
+    ? liveFeed
+    : null
 
   return (
     <div className="page-content">
@@ -215,6 +261,122 @@ function RiverMonitoring({ summary, recentDischarge }) {
             )}
           </article>
 
+          <article className="panel live-feed-panel">
+            <div className="panel-heading">
+              <div>
+                <h3>Live provider data</h3>
+                <p>
+                  {selectedStation?.station ??
+                    'Select a station to load provider data'}
+                </p>
+              </div>
+              {visibleLiveFeed &&
+                Object.values(visibleLiveFeed.is_stale).some(Boolean) && (
+                <span className="page-data-label">STALE OR MISSING</span>
+                )}
+            </div>
+            {loadingLiveFeed ? (
+              <p className="chart-empty">Loading live provider data...</p>
+            ) : liveFeedError ? (
+              <p className="chart-empty error-text">{liveFeedError}</p>
+            ) : visibleLiveFeed ? (
+              <>
+                <dl className="selected-station-details">
+                  <div>
+                    <dt>Model/reanalysis rainfall</dt>
+                    <dd>
+                      {visibleLiveFeed.model_reanalysis_rainfall?.rainfall_mm == null
+                        ? 'Missing'
+                        : `${visibleLiveFeed.model_reanalysis_rainfall.rainfall_mm} mm`}
+                      {' · '}
+                      {visibleLiveFeed.model_reanalysis_rainfall?.date ??
+                        'No current value'}
+                      {' · age '}
+                      {formatDataAge(
+                        visibleLiveFeed.data_age_seconds.model_reanalysis_rainfall,
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Last available model/reanalysis rainfall</dt>
+                    <dd>
+                      {formatLiveValue(
+                        visibleLiveFeed.latest_available_model_reanalysis_rainfall
+                          ?.rainfall_mm,
+                        'mm',
+                      )}
+                      {' · '}
+                      {visibleLiveFeed.latest_available_model_reanalysis_rainfall
+                        ?.date ?? 'Unavailable'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Simulated discharge (GloFAS)</dt>
+                    <dd>
+                      {formatLiveValue(
+                        visibleLiveFeed.simulated_discharge?.discharge,
+                        'm³/s',
+                      )}
+                      {' · '}
+                      {visibleLiveFeed.simulated_discharge?.date ??
+                        'No current value'}
+                      {' · age '}
+                      {formatDataAge(
+                        visibleLiveFeed.data_age_seconds.simulated_discharge,
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Latest available simulated discharge</dt>
+                    <dd>
+                      {formatLiveValue(
+                        visibleLiveFeed.latest_available_simulated_discharge
+                          ?.discharge,
+                        'm³/s',
+                      )}
+                      {' · '}
+                      {visibleLiveFeed.latest_available_simulated_discharge?.date ??
+                        'Unavailable'}
+                    </dd>
+                  </div>
+                </dl>
+                <div className="live-forecast-list">
+                  <strong>Open-Meteo rainfall forecast · next 7 days</strong>
+                  {visibleLiveFeed.rainfall_forecast.length > 0 ? (
+                    visibleLiveFeed.rainfall_forecast.map((forecast) => (
+                      <div
+                        className="recent-record"
+                        key={`${forecast.forecast_date}-${forecast.issued_at}`}
+                      >
+                        <span>{forecast.forecast_date}</span>
+                        <strong>
+                          {formatLiveValue(forecast.rainfall_mm, 'mm')}
+                        </strong>
+                        {forecast.is_stale && (
+                          <span className="error-text">Stale or missing</span>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <p className="chart-empty">
+                      No provider forecast is available.
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="chart-empty">
+                Select a station to load live provider data.
+              </p>
+            )}
+            <p className="data-source-note">
+              Rainfall values are model/reanalysis data; discharge is
+              simulated GloFAS data, not station measurements. Phase 1 and
+              Open-Meteo data have different sources and may have different
+              bias.
+            </p>
+          </article>
+
           <article className="panel recent-records-panel">
             <div className="panel-heading">
               <div>
@@ -264,6 +426,22 @@ function RiverMonitoring({ summary, recentDischarge }) {
       </p>
     </div>
   )
+}
+
+function formatLiveValue(value, unit) {
+  return value == null
+    ? 'Unavailable'
+    : `${Number(value).toLocaleString('en-IN')} ${unit}`
+}
+
+function formatDataAge(seconds) {
+  if (seconds == null) {
+    return 'Unavailable'
+  }
+  if (seconds < 3600) {
+    return `${Math.floor(seconds / 60)} min`
+  }
+  return `${Math.floor(seconds / 3600)} h`
 }
 
 export default RiverMonitoring

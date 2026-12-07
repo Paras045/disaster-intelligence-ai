@@ -1,4 +1,8 @@
 
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import date, datetime, time, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -6,6 +10,15 @@ import pandas as pd
 import xarray as xr
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+
+from src.live_feed.errors import LiveStoreUnavailable
+from src.live_feed.job import LiveFeedJob
+from src.live_feed.models import StationLocation
+from src.live_feed.open_meteo import OpenMeteoAdapter
+from src.live_feed.scheduler import LiveFeedScheduler
+from src.live_feed.store import PostgresLiveStore
+
+LOGGER = logging.getLogger(__name__)
 
 # Project paths
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -31,10 +44,89 @@ LON_COL = "Longitude"
 TIME_COL = "Data Acquisition Time"
 DISCHARGE_COL = "Manual Daily River Water Discharge (m3/sec)"
 
+
+def _environment_integer(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError as error:
+        raise ValueError(f"{name} must be an integer") from error
+
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://disaster:localdev@database:5432/disaster_intelligence",
+)
+LIVE_SOURCE = "open-meteo.com"
+LIVE_DATA_STALE_AFTER_SECONDS = _environment_integer(
+    "LIVE_DATA_STALE_AFTER_SECONDS",
+    36 * 60 * 60,
+)
+LIVE_FORECAST_STALE_AFTER_SECONDS = _environment_integer(
+    "LIVE_FORECAST_STALE_AFTER_SECONDS",
+    36 * 60 * 60,
+)
+live_store = PostgresLiveStore(DATABASE_URL)
+
+
+def _live_station_locations() -> list[StationLocation]:
+    stations = []
+    for row in get_stations():
+        station_id = row["station"]
+        if not station_id:
+            LOGGER.warning("Skipping a historical station with no station ID")
+            continue
+        stations.append(StationLocation(
+            station_id=str(station_id),
+            latitude=row["latitude"],
+            longitude=row["longitude"],
+        ))
+    return stations
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    scheduler = None
+    adapter = None
+    if os.getenv("LIVE_FEED_SCHEDULER_ENABLED", "true").casefold() == "true":
+        interval_hours = _environment_integer("LIVE_FEED_INTERVAL_HOURS", 12)
+        if interval_hours not in (12, 24):
+            raise ValueError("LIVE_FEED_INTERVAL_HOURS must be 12 or 24")
+        adapter = OpenMeteoAdapter(
+            timeout_seconds=float(os.getenv("LIVE_FEED_TIMEOUT_SECONDS", "10")),
+            max_attempts=_environment_integer("LIVE_FEED_MAX_ATTEMPTS", 3),
+            backoff_seconds=float(
+                os.getenv("LIVE_FEED_BACKOFF_SECONDS", "1")
+            ),
+        )
+        job = LiveFeedJob(
+            adapter,
+            live_store,
+            batch_size=_environment_integer("LIVE_FEED_BATCH_SIZE", 20),
+        )
+        scheduler = LiveFeedScheduler(
+            job,
+            _live_station_locations,
+            interval_seconds=interval_hours * 60 * 60,
+            initial_delay_seconds=_environment_integer(
+                "LIVE_FEED_INITIAL_DELAY_SECONDS",
+                30,
+            ),
+        )
+        scheduler.start()
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.stop()
+        if adapter is not None:
+            adapter.close()
+
+
 app = FastAPI(
     title="Disaster Intelligence AI API",
     description="River discharge monitoring API for Maharashtra",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -196,6 +288,152 @@ def get_stations():
         })
 
     return result
+
+
+@app.get("/live/stations/{station_id}")
+def get_live_station(station_id: str):
+    station = next(
+        (
+            item
+            for item in get_stations()
+            if item["station"] == station_id.strip()
+        ),
+        None,
+    )
+    if station is None:
+        raise HTTPException(status_code=404, detail="Station not found")
+    try:
+        live_data = live_store.read_station(station_id.strip(), LIVE_SOURCE)
+    except LiveStoreUnavailable as error:
+        LOGGER.exception("Live station data store is unavailable")
+        raise HTTPException(
+            status_code=503,
+            detail="Live station data is temporarily unavailable",
+        ) from error
+
+    now = datetime.now(timezone.utc)
+    rainfall = _serialize_daily_value(
+        live_data["latest_rainfall"],
+        "rainfall_mm",
+        now,
+        LIVE_DATA_STALE_AFTER_SECONDS,
+    )
+    available_rainfall = _serialize_daily_value(
+        live_data["available_rainfall"],
+        "rainfall_mm",
+        now,
+        LIVE_DATA_STALE_AFTER_SECONDS,
+    )
+    discharge = _serialize_daily_value(
+        live_data["latest_discharge"],
+        "discharge",
+        now,
+        LIVE_DATA_STALE_AFTER_SECONDS,
+    )
+    available_discharge = _serialize_daily_value(
+        live_data["available_discharge"],
+        "discharge",
+        now,
+        LIVE_DATA_STALE_AFTER_SECONDS,
+    )
+    forecasts = [
+        _serialize_forecast(value, now)
+        for value in live_data["forecast"]
+    ]
+
+    return {
+        "station_id": station_id.strip(),
+        "district": station["district"],
+        "river": station["river"],
+        "latitude": station["latitude"],
+        "longitude": station["longitude"],
+        "model_reanalysis_rainfall": rainfall,
+        "latest_available_model_reanalysis_rainfall": available_rainfall,
+        "simulated_discharge": discharge,
+        "latest_available_simulated_discharge": available_discharge,
+        "rainfall_forecast": forecasts,
+        "data_age_seconds": {
+            "model_reanalysis_rainfall": (
+                rainfall["data_age_seconds"] if rainfall else None
+            ),
+            "simulated_discharge": (
+                discharge["data_age_seconds"] if discharge else None
+            ),
+            "rainfall_forecast": (
+                forecasts[0]["data_age_seconds"] if forecasts else None
+            ),
+        },
+        "is_stale": {
+            "model_reanalysis_rainfall": (
+                rainfall["is_stale"] if rainfall else True
+            ),
+            "simulated_discharge": (
+                discharge["is_stale"] if discharge else True
+            ),
+            "rainfall_forecast": (
+                not forecasts or any(item["is_stale"] for item in forecasts)
+            ),
+        },
+        "historical_source_note": (
+            "Phase 1 historical datasets and live Open-Meteo values have "
+            "different sources and may have different bias."
+        ),
+    }
+
+
+def _serialize_daily_value(
+    record: dict | None,
+    value_key: str,
+    now: datetime,
+    stale_after_seconds: int,
+) -> dict | None:
+    if record is None:
+        return None
+    record_date = record["date"]
+    value_time = (
+        datetime.combine(record_date, time.min, tzinfo=timezone.utc)
+        if isinstance(record_date, date) and not isinstance(record_date, datetime)
+        else _as_utc_datetime(record_date)
+    )
+    age_seconds = max(0, int((now - value_time).total_seconds()))
+    value = record[value_key]
+    return {
+        "date": record_date.isoformat(),
+        value_key: value,
+        "source": record["source"],
+        "data_kind": record["data_kind"],
+        "fetched_at": _as_utc_datetime(record["fetched_at"]).isoformat(),
+        "data_age_seconds": age_seconds,
+        "is_stale": (
+            record["is_stale"]
+            or value is None
+            or age_seconds > stale_after_seconds
+        ),
+    }
+
+
+def _serialize_forecast(record: dict, now: datetime) -> dict:
+    issued_at = _as_utc_datetime(record["issued_at"])
+    age_seconds = max(0, int((now - issued_at).total_seconds()))
+    return {
+        "forecast_date": record["forecast_date"].isoformat(),
+        "issued_at": issued_at.isoformat(),
+        "rainfall_mm": record["rainfall_mm"],
+        "source": record["source"],
+        "data_kind": record["data_kind"],
+        "data_age_seconds": age_seconds,
+        "is_stale": (
+            record["is_stale"]
+            or record["rainfall_mm"] is None
+            or age_seconds > LIVE_FORECAST_STALE_AFTER_SECONDS
+        ),
+    }
+
+
+def _as_utc_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 @app.get("/api/discharge/recent")

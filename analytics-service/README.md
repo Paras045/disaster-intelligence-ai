@@ -1,0 +1,93 @@
+# Analytics service
+
+FastAPI service for the existing historical river discharge and rainfall API.
+Source files remain under `src/`, with datasets in the repository-level
+`datasets/raw/` directory.
+
+## Local development
+
+From this directory, create and activate a Python 3.12 virtual environment,
+then install the existing analysis and API dependencies:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt -r requirements-api.txt
+python -m uvicorn src.api:app --reload --host 127.0.0.1 --port 8000
+```
+
+The API documentation is at <http://127.0.0.1:8000/docs>. To run the existing
+tests from this directory:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## Container
+
+The Compose setup builds the API using `requirements-api.txt` and mounts the
+repository datasets read-only at `/app/datasets/raw`.
+
+## Live environmental feed
+
+The scheduler refreshes all 93 historical river stations every 12 hours by
+default; set `LIVE_FEED_INTERVAL_HOURS=24` for one refresh per day. It uses
+the latest station coordinates already selected by `/api/stations`, sends
+coordinates in batches of 20, and makes sequential requests with a 10-second
+timeout, up to three attempts, exponential backoff, and support for
+`Retry-After`. No custom predictions are generated.
+
+The adapter uses the free Open-Meteo Archive, Forecast, and Flood APIs:
+
+- Recent daily rainfall is reanalysis (`data_kind=REANALYSIS`), not a direct
+  rain-gauge observation.
+- The seven-day daily rainfall series is a provider forecast
+  (`data_kind=FORECAST`); the dates include today and the next six days.
+- River discharge is simulated GloFAS output (`data_kind=SIMULATED_GLOFAS`),
+  not a measured station reading. Open-Meteo documents a roughly 5 km grid,
+  so the selected river grid cell may not be the station's exact river.
+- `source`, `data_kind`, `fetched_at`/`issued_at`, and `is_stale` are returned
+  with each value. Missing provider values are stored as SQL `NULL` and marked
+  stale; the service does not interpolate or fill gaps.
+
+`GET /live/stations/{station_id}` returns the latest daily model/reanalysis
+rainfall and simulated discharge, the latest available values when the latest
+day is missing, the seven-day rainfall forecast, source/type labels, data age,
+and stale indicators. Station IDs are the station names returned by
+`GET /api/stations`. The live tables are created idempotently from
+`src/live_feed/schema.sql`. `live_station_mappings` stores a source-specific
+provider station ID and coordinates; Open-Meteo is coordinate-based, so its
+provider ID is null. A later measured provider can add mappings and use the
+existing `source` and `data_kind` text columns without changing the table
+schema.
+
+Set `DATABASE_URL` to the PostgreSQL connection string. The container default
+targets the Compose `database` service; when running on the host, use
+`postgresql://disaster:localdev@localhost:5432/disaster_intelligence`.
+`LIVE_FEED_SCHEDULER_ENABLED=false` disables scheduled requests, and
+`LIVE_FEED_BATCH_SIZE`, `LIVE_FEED_TIMEOUT_SECONDS`,
+`LIVE_FEED_MAX_ATTEMPTS`, and `LIVE_FEED_BACKOFF_SECONDS` can adjust the
+bounded request behavior.
+
+### Provider terms, attribution, and data provenance
+
+Open-Meteo's free API is for **non-commercial use**. Its published limits are
+10,000 calls per day, 5,000 per hour, and 600 per minute, applied by IP address
+and application. With 93 stations, batches of 20, three endpoints per batch,
+and one or two daily refreshes, the normal load is at most 30 calls per day
+(at most 90 if every request uses all three attempts). Requests are sequential,
+and 429 responses honor the provider's `Retry-After` header.
+
+Open-Meteo data requires attribution under CC BY 4.0. The UI displays
+“Weather data by Open-Meteo.com (CC BY 4.0)”; see the
+[Open-Meteo terms](https://open-meteo.com/en/terms),
+[data licence](https://open-meteo.com/en/licence),
+[weather forecast documentation](https://open-meteo.com/en/docs),
+[historical weather documentation](https://open-meteo.com/en/docs/historical-weather-api),
+and [Flood API documentation](https://open-meteo.com/en/docs/flood-api).
+
+The Phase 1 historical rainfall/discharge datasets and live Open-Meteo values
+come from different sources and may have different bias. Any forecasting
+model must be trained and evaluated using the same source it will use at
+prediction time, or the source difference must be calibrated and documented.

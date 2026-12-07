@@ -138,8 +138,8 @@ function Sidebar({ activePage, isOpen, onNavigate }) {
         <div className="system-status">
           <div className="status-dot" />
           <div>
-            <strong>Historical data</strong>
-            <p>Phase 1 dashboard</p>
+            <strong>Historical + live feed</strong>
+            <p>Phase 1 data with labelled Open-Meteo values</p>
           </div>
         </div>
         <p className="version">DISASTER INTELLIGENCE AI · v0.1</p>
@@ -690,7 +690,7 @@ function App() {
           </div>
 
           <div className="topbar-right">
-            <span className="demo-badge">HISTORICAL DATA</span>
+            <span className="demo-badge">HISTORICAL + LIVE</span>
             <div className="profile-avatar">DI</div>
           </div>
         </header>
@@ -699,9 +699,11 @@ function App() {
           <div className="demo-notice">
             <AlertTriangle size={18} />
             <p>
-              <strong>Data transparency:</strong> Rainfall and river values are
-              historical observations. Alerts are simulated for demonstration
-              and are not verified disaster warnings or AI predictions.
+              <strong>Data transparency:</strong> Phase 1 values are historical
+              observations. Live rainfall is model/reanalysis data and live
+              discharge is simulated GloFAS output. Alerts are simulated for
+              demonstration and are not verified disaster warnings or AI
+              predictions.
             </p>
           </div>
 
@@ -718,7 +720,26 @@ function App() {
 
           <footer className="footer">
             <span>Disaster Intelligence AI</span>
-            <span>Academic Project · Phase 1 · Historical data only</span>
+            <span>Academic project · Historical and live source data</span>
+            <span>
+              Weather data by{' '}
+              <a
+                href="https://open-meteo.com/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open-Meteo.com
+              </a>{' '}
+              (
+              <a
+                href="https://creativecommons.org/licenses/by/4.0/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                CC BY 4.0
+              </a>
+              )
+            </span>
           </footer>
         </section>
       </main>
