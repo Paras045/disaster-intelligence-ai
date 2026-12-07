@@ -6,11 +6,19 @@ from datetime import date, datetime, time, timezone
 from functools import lru_cache
 from pathlib import Path
 
+import joblib
 import pandas as pd
 import xarray as xr
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.forecasting.errors import PredictionStoreUnavailable
+from src.forecasting.features import load_discharge_data
+from src.forecasting.prediction import (
+    DischargePredictionService,
+    compute_station_thresholds,
+)
+from src.forecasting.prediction_store import PostgresPredictionStore
 from src.live_feed.errors import LiveStoreUnavailable
 from src.live_feed.job import LiveFeedJob
 from src.live_feed.models import StationLocation
@@ -66,6 +74,38 @@ LIVE_FORECAST_STALE_AFTER_SECONDS = _environment_integer(
     36 * 60 * 60,
 )
 live_store = PostgresLiveStore(DATABASE_URL)
+prediction_store = PostgresPredictionStore(DATABASE_URL)
+FORECAST_MODEL_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "models"
+    / "river_discharge_hist_gradient_boosting_v1.0.0.joblib"
+)
+PREDICTION_MAX_DATA_AGE_SECONDS = _environment_integer(
+    "PREDICTION_MAX_DATA_AGE_SECONDS",
+    36 * 60 * 60,
+)
+THRESHOLD_SOURCE = "maharashtra_river_discharge.csv"
+
+
+@lru_cache(maxsize=1)
+def load_prediction_model():
+    if not FORECAST_MODEL_FILE.exists():
+        raise FileNotFoundError(
+            f"Forecast model not found: {FORECAST_MODEL_FILE}"
+        )
+    bundle = joblib.load(FORECAST_MODEL_FILE)
+    if not isinstance(bundle, dict) or not {
+        "metadata",
+        "models",
+    }.issubset(bundle):
+        raise ValueError("Forecast model artifact has an invalid structure")
+    return bundle
+
+
+@lru_cache(maxsize=1)
+def historical_discharge_thresholds():
+    daily, _coordinates = load_discharge_data(DATA_FILE)
+    return compute_station_thresholds(daily)
 
 
 def _live_station_locations() -> list[StationLocation]:
@@ -379,6 +419,75 @@ def get_live_station(station_id: str):
             "different sources and may have different bias."
         ),
     }
+
+
+@app.post("/predict/stations/{station_id}")
+def predict_station_discharge(station_id: str):
+    normalized_station_id = station_id.strip()
+    station_exists = any(
+        item["station"] == normalized_station_id
+        for item in get_stations()
+    )
+    if not station_exists:
+        raise HTTPException(status_code=404, detail="Station not found")
+
+    try:
+        model_bundle = load_prediction_model()
+    except FileNotFoundError as error:
+        LOGGER.exception("Forecast model artifact is missing")
+        raise HTTPException(
+            status_code=503,
+            detail="Discharge forecast model is not installed",
+        ) from error
+
+    now = datetime.now(timezone.utc)
+    try:
+        inputs = prediction_store.read_prediction_inputs(
+            normalized_station_id,
+            now.date(),
+        )
+        thresholds = prediction_store.read_thresholds(
+            normalized_station_id,
+            THRESHOLD_SOURCE,
+        )
+        if thresholds is None:
+            calculated = historical_discharge_thresholds()
+            prediction_store.upsert_thresholds(
+                calculated,
+                THRESHOLD_SOURCE,
+            )
+            thresholds = next(
+                (
+                    row
+                    for row in calculated
+                    if row["station_id"] == normalized_station_id
+                ),
+                None,
+            )
+    except PredictionStoreUnavailable as error:
+        LOGGER.exception("Prediction input store is unavailable")
+        raise HTTPException(
+            status_code=503,
+            detail="Current station data is temporarily unavailable",
+        ) from error
+
+    service = DischargePredictionService(
+        model_bundle,
+        maximum_data_age_seconds=PREDICTION_MAX_DATA_AGE_SECONDS,
+    )
+    try:
+        return service.predict(
+            normalized_station_id,
+            inputs,
+            thresholds,
+            now=now,
+        )
+    except ValueError as error:
+        LOGGER.exception("Could not build station discharge forecast")
+        raise HTTPException(
+            status_code=503,
+            detail="Station discharge forecast could not be generated",
+        ) from error
 
 
 def _serialize_daily_value(

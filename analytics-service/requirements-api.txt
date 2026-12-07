@@ -5,3 +5,5 @@ xarray
 scipy
 httpx
 psycopg[binary]>=3.2,<4
+scikit-learn
+joblib

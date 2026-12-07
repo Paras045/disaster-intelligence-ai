@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+
+WORKDIR /app/analytics-service
+
+COPY requirements-api.txt /app/requirements-api.txt
+RUN python -m pip install --no-cache-dir -r /app/requirements-api.txt
+
+COPY src ./src
+COPY models ./models
+
+ENV PYTHONUNBUFFERED=1
+
+EXPOSE 8000
+
+CMD ["uvicorn", "src.api:app", "--host", "0.0.0.0", "--port", "8000"]

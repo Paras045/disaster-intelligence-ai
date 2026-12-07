@@ -8,3 +8,18 @@ CREATE TABLE IF NOT EXISTS model_registry (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (model_name, version)
 );
+
+CREATE TABLE IF NOT EXISTS station_discharge_thresholds (
+    station_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    p90_discharge DOUBLE PRECISION NOT NULL,
+    p95_discharge DOUBLE PRECISION NOT NULL,
+    history_count INTEGER NOT NULL CHECK (history_count > 0),
+    history_start DATE NOT NULL,
+    history_end DATE NOT NULL,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (station_id, source),
+    CHECK (p90_discharge >= 0),
+    CHECK (p95_discharge >= p90_discharge),
+    CHECK (history_end >= history_start)
+);

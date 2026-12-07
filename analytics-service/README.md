@@ -134,3 +134,45 @@ Run the forecasting feature tests with the existing service test command:
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+### Serving experimental discharge forecasts
+
+`POST /predict/stations/{station_id}` loads the saved versioned model, the
+latest simulated GloFAS discharge and recent rainfall/discharge rows from the
+live tables, and station P90/P95 thresholds computed from the deduplicated
+historical discharge records. Thresholds are stored in the
+`station_discharge_thresholds` table. The first request for a station with no
+stored threshold computes and persists thresholds for all stations.
+
+The endpoint returns seven station discharge estimates, a version/training
+date, current-input age, and a rough error range based on that
+station/horizon's held-out historical MAE (with a horizon macro fallback).
+This symmetric MAE-based range is only an error hint, not a confidence
+interval.
+`PREDICTION_MAX_DATA_AGE_SECONDS` controls freshness and defaults to 36 hours.
+Missing, explicitly stale, or over-age current discharge returns
+`status=insufficient_current_data` and no numerical forecast. Each forecast's
+`risk_level` is a **high-flow indicator** only: `HIGH` is above station P95,
+`ELEVATED` is above station P90, otherwise `NORMAL`. These labels are not
+flood predictions or warnings.
+
+This model was trained on historical manual discharge records, while the
+current live discharge input is simulated GloFAS output. The response exposes
+that source mismatch and must be treated as an experimental indication, not
+as a calibrated observation-based forecast. Although recent rainfall and
+provider rainfall forecasts are loaded and returned as context, the saved
+model version does not consume rainfall: the historical rainfall file covers
+2024 only and has no overlap with this model's training period. Re-training
+with rainfall history covering the training years and evaluating its effect
+is required before rainfall can become a model input.
+
+The Docker image installs the serving dependencies and includes the versioned
+model artifact from `models/`; train the artifact before building if it is
+missing.
+
+Example request:
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/predict/stations/Aheri%20%28Gudem%20Bridge%29"
+```

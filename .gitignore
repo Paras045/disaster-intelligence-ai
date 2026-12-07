@@ -18,6 +18,7 @@ ml-service/datasets/processed/
 # Model artifacts
 *.pkl
 *.joblib
+!analytics-service/models/river_discharge_hist_gradient_boosting_v1.0.0.joblib
 
 # Jupyter
 .ipynb_checkpoints/
