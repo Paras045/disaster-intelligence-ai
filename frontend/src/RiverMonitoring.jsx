@@ -10,7 +10,7 @@ import {
 } from 'recharts'
 
 import StationMap from './StationMap'
-import { apiFetch } from './apiClient'
+import { getLiveStation, getStationHistory } from './apiClient'
 
 function RiverMonitoring({ summary, recentDischarge }) {
   const [selectedStation, setSelectedStation] = useState(null)
@@ -37,17 +37,11 @@ function RiverMonitoring({ summary, recentDischarge }) {
       setHistoryError('')
 
       try {
-        const stationName = encodeURIComponent(selectedStation.station)
-        const response = await apiFetch(
-          `/api/analytics/stations/${stationName}`,
-          { signal: controller.signal },
+        setHistory(
+          await getStationHistory(selectedStation.station, {
+            signal: controller.signal,
+          }),
         )
-
-        if (!response.ok) {
-          throw new Error('Unable to load station discharge history')
-        }
-
-        setHistory(await response.json())
       } catch (error) {
         if (error.name !== 'AbortError') {
           setHistoryError(error.message)
@@ -76,17 +70,11 @@ function RiverMonitoring({ summary, recentDischarge }) {
       setLiveFeedError('')
 
       try {
-        const stationId = encodeURIComponent(selectedStation.station)
-        const response = await apiFetch(
-          `/api/analytics/live/stations/${stationId}`,
-          { signal: controller.signal },
+        setLiveFeed(
+          await getLiveStation(selectedStation.station, {
+            signal: controller.signal,
+          }),
         )
-
-        if (!response.ok) {
-          throw new Error('Unable to load live station data')
-        }
-
-        setLiveFeed(await response.json())
       } catch (error) {
         if (error.name !== 'AbortError') {
           setLiveFeedError(error.message)

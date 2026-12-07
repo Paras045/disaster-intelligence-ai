@@ -1,16 +1,35 @@
-# React + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The React/Vite dashboard for the Disaster Intelligence Platform.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Install Node.js 20+ and the npm dependencies:
 
-## React Compiler
+```powershell
+npm install
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+The frontend is normally served at <http://localhost:5173> and calls
+core-service at `http://127.0.0.1:8080`. Set `VITE_API_BASE_URL` when the core
+service is hosted elsewhere. Start the local services using the
+[repository setup instructions](../README.md#start-the-local-services).
 
-## Expanding the ESLint configuration
+Sign in with a core-service account. The frontend stores the access and refresh
+JWTs in browser local storage, refreshes access tokens when needed, and uses
+the role claim for page navigation and route guards. The core service remains
+the authority for authorization.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+The command-center queue, alerts list, self check-in, and pre-signed photo
+upload show "Not available yet" because their API routes are not implemented.
+The [proposed API contracts](../docs/api-contracts.md) document possible
+follow-up endpoints without changing the backend.
+
+## Validation
+
+```powershell
+npm run lint
+npm test
+npm run build
+```

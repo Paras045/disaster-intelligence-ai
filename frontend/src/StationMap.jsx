@@ -8,7 +8,7 @@ import {
 } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
 
-import { apiFetch } from './apiClient'
+import { getStations } from './apiClient'
 import 'leaflet/dist/leaflet.css'
 import './StationMap.css'
 
@@ -54,13 +54,7 @@ function StationMap({ onStationSelect }) {
   useEffect(() => {
     async function fetchStations() {
       try {
-        const response = await apiFetch('/api/analytics/stations')
-
-        if (!response.ok) {
-          throw new Error('Unable to load monitoring stations')
-        }
-
-        const data = await response.json()
+        const data = await getStations()
         setStations(data)
         onStationSelect?.(data[0] ?? null)
       } catch (err) {

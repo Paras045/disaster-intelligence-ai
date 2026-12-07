@@ -1,18 +1,32 @@
- import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Activity,
-  AlertTriangle,
   Bell,
   CloudRain,
   Droplets,
+  House,
   LayoutDashboard,
+  LifeBuoy,
+  LogOut,
   Map,
   Menu,
   Radio,
   Settings,
   ShieldAlert,
+  UserCheck,
   Waves,
 } from 'lucide-react'
+import {
+  BrowserRouter,
+  Navigate,
+  NavLink,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useOutletContext,
+} from 'react-router-dom'
 import {
   Area,
   AreaChart,
@@ -27,38 +41,37 @@ import {
 
 import RainfallAnalysis from './RainfallAnalysis'
 import RiverMonitoring from './RiverMonitoring'
+import RiskMap from './RiskMap'
 import StationMap from './StationMap'
-import { apiFetch } from './apiClient'
+import {
+  getAnalyticsSummary,
+  getDailyRainfall,
+  getMonthlyRainfall,
+  getRainfallSummary,
+  getRecentDischarge,
+} from './apiClient'
+import { AuthProvider } from './auth/AuthContext'
+import { useAuth } from './auth/useAuth'
+import CheckInPage from './CheckInPage'
+import CitizenSosPage from './CitizenSosPage'
+import CommandCenterPage from './CommandCenterPage'
+import LoginPage from './LoginPage'
+import NotAvailableYet from './NotAvailableYet'
+import ShelterManagementPage from './ShelterManagementPage'
 import './App.css'
+import './Operations.css'
 
 const navigationItems = [
-  { name: 'Overview', icon: LayoutDashboard },
-  { name: 'Risk Map', icon: Map },
-  { name: 'Rainfall Analysis', icon: CloudRain },
-  { name: 'River Monitoring', icon: Waves },
-  { name: 'Alerts & Warnings', icon: Bell },
-  { name: 'Settings', icon: Settings },
-]
-
-const alerts = [
-  {
-    location: 'Sangli',
-    message: 'River discharge monitoring required',
-    time: 'Example notification',
-    level: 'High',
-  },
-  {
-    location: 'Kolhapur',
-    message: 'Heavy rainfall observation recorded',
-    time: 'Example notification',
-    level: 'Moderate',
-  },
-  {
-    location: 'Satara',
-    message: 'Monitoring station data updated',
-    time: 'Example notification',
-    level: 'Low',
-  },
+  { name: 'Overview', path: '/overview', icon: LayoutDashboard, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'Risk Map', path: '/risk-map', icon: Map, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'Rainfall Analysis', path: '/rainfall', icon: CloudRain, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'River Monitoring', path: '/rivers', icon: Waves, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'Alerts & Warnings', path: '/alerts', icon: Bell, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'Request assistance', path: '/citizen/sos', icon: ShieldAlert, roles: ['CITIZEN'] },
+  { name: 'Mark myself safe', path: '/check-in', icon: UserCheck, roles: ['CITIZEN'] },
+  { name: 'Shelter management', path: '/shelters/manage', icon: House, roles: ['SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'Command center', path: '/command/incidents', icon: LifeBuoy, roles: ['RESCUE_TEAM', 'COMMAND_ADMIN'] },
+  { name: 'Settings', path: '/settings', icon: Settings, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
 ]
 
 const stats = [
@@ -85,23 +98,29 @@ const stats = [
   },
   {
     title: 'Active Alerts',
-    value: '03',
-    detail: 'Simulated demonstration alerts',
+    value: 'Unavailable',
+    detail: 'Alert list endpoint is not available yet',
     icon: ShieldAlert,
     color: 'orange',
   },
 ]
 
 const pageDescriptions = {
-  Overview: 'WORKSPACE / OVERVIEW',
-  'Risk Map': 'WORKSPACE / RISK MAP',
-  'Rainfall Analysis': 'ANALYSIS / RAINFALL',
-  'River Monitoring': 'MONITORING / RIVERS',
-  'Alerts & Warnings': 'WORKSPACE / ALERTS',
-  Settings: 'WORKSPACE / SETTINGS',
+  '/overview': 'WORKSPACE / OVERVIEW',
+  '/risk-map': 'WORKSPACE / RISK MAP',
+  '/rainfall': 'ANALYSIS / RAINFALL',
+  '/rivers': 'MONITORING / RIVERS',
+  '/alerts': 'WORKSPACE / ALERTS',
+  '/citizen/sos': 'CITIZEN / REQUEST ASSISTANCE',
+  '/check-in': 'CITIZEN / CHECK-IN',
+  '/shelters/manage': 'SHELTER / MANAGEMENT',
+  '/command/incidents': 'COMMAND / INCIDENTS',
+  '/settings': 'WORKSPACE / SETTINGS',
 }
 
-function Sidebar({ activePage, isOpen, onNavigate }) {
+function Sidebar({ activePath, role, isOpen, onNavigate }) {
+  const visibleItems = navigationItems.filter((item) => item.roles.includes(role))
+
   return (
     <aside className={`sidebar ${isOpen ? 'sidebar-open' : ''}`}>
       <div className="brand">
@@ -117,20 +136,22 @@ function Sidebar({ activePage, isOpen, onNavigate }) {
       <div className="menu-label">WORKSPACE</div>
 
       <nav className="navigation" aria-label="Main navigation">
-        {navigationItems.map((item) => {
+        {visibleItems.map((item) => {
           const Icon = item.icon
 
           return (
-            <button
-              type="button"
+            <NavLink
               key={item.name}
-              className={`nav-item ${activePage === item.name ? 'active' : ''}`}
-              aria-current={activePage === item.name ? 'page' : undefined}
-              onClick={() => onNavigate(item.name)}
+              to={item.path}
+              end
+              className={({ isActive }) =>
+                `nav-item ${isActive || activePath === item.path ? 'active' : ''}`
+              }
+              onClick={onNavigate}
             >
               <Icon size={19} />
               <span>{item.name}</span>
-            </button>
+            </NavLink>
           )
         })}
       </nav>
@@ -139,8 +160,8 @@ function Sidebar({ activePage, isOpen, onNavigate }) {
         <div className="system-status">
           <div className="status-dot" />
           <div>
-            <strong>Historical + live feed</strong>
-            <p>Phase 1 data with labelled Open-Meteo values</p>
+            <strong>Core service connected</strong>
+            <p>Authenticated requests · role {role.replaceAll('_', ' ')}</p>
           </div>
         </div>
         <p className="version">DISASTER INTELLIGENCE AI · v0.1</p>
@@ -164,39 +185,19 @@ function StatCard({ item }) {
   )
 }
 
-function AlertList() {
-  return (
-    <div className="alerts-list">
-      {alerts.map((alert) => (
-        <div className="alert-item" key={alert.location}>
-          <div className={`alert-indicator ${alert.level.toLowerCase()}`} />
-          <div className="alert-info">
-            <div className="alert-title-row">
-              <strong>{alert.location}</strong>
-              <span className={`level ${alert.level.toLowerCase()}`}>
-                {alert.level}
-              </span>
-            </div>
-            <p>{alert.message}</p>
-            <small>{alert.time} · simulated</small>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 function AlertsPanel() {
   return (
     <article className="panel alerts-panel">
       <div className="panel-heading">
         <div>
-          <h3>Recent Alerts</h3>
-          <p>Simulated demonstration alerts</p>
+          <h3>Alerts</h3>
+          <p>Records are loaded only when the core-service API is available.</p>
         </div>
-        <span className="alert-count">03</span>
       </div>
-      <AlertList />
+      <NotAvailableYet
+        feature="Alert records"
+        explanation="The core service does not expose an alerts-list endpoint yet. No sample alert records are shown."
+      />
     </article>
   )
 }
@@ -432,27 +433,29 @@ function AlertsPage() {
       <div className="welcome-section">
         <div>
           <h2>Alerts &amp; Warnings</h2>
-          <p>Demonstration alert examples for the Phase 1 interface.</p>
+          <p>Alert records will be loaded from core-service when its list API is available.</p>
         </div>
-        <span className="simulated-label">SIMULATED</span>
-      </div>
-      <div className="demo-notice">
-        <AlertTriangle size={18} />
-        <p>
-          <strong>Not a warning service:</strong> These alerts are simulated
-          examples. They are not generated from thresholds, verified by an
-          authority, or intended for emergency decisions.
-        </p>
       </div>
       <article className="panel alerts-page-panel">
         <div className="panel-heading">
           <div>
-            <h3>Demonstration alerts</h3>
-            <p>Sample records only · not live monitoring notifications</p>
+            <h3>Alert labels</h3>
+            <p>Labels remain visible without displaying invented alert records.</p>
           </div>
-          <span className="alert-count">03</span>
         </div>
-        <AlertList />
+        <div className="alert-label-legend">
+          <span className="simulated-label">SIMULATED</span>
+          <p>Identifies simulated values; it does not represent a measured observation.</p>
+          <span className="model-advisory-label">MODEL-BASED ADVISORY</span>
+          <p>
+            Identifies a model high-flow indicator. It is not a flood prediction
+            or an emergency warning.
+          </p>
+        </div>
+        <NotAvailableYet
+          feature="Live alert records"
+          explanation="The core service currently has no alerts-list endpoint. No alerts are fetched or represented here."
+        />
       </article>
     </div>
   )
@@ -523,14 +526,76 @@ function SettingsPage({ summary, rainfallSummary, apiConnected, apiError }) {
   )
 }
 
-function App() {
+function RequireAuthentication() {
+  const { ready, session } = useAuth()
+  const location = useLocation()
+
+  if (!ready) {
+    return <div className="auth-loading">Restoring your session...</div>
+  }
+  if (!session) {
+    return <Navigate to="/login" replace state={{ from: location }} />
+  }
+  return <Outlet />
+}
+
+function RequireRole({ roles }) {
+  const { session } = useAuth()
+  const outletContext = useOutletContext()
+  if (!roles.includes(session.user.role)) {
+    return (
+      <div className="page-content">
+        <h2>Access restricted</h2>
+        <p>Your account role cannot access this page.</p>
+      </div>
+    )
+  }
+  return <Outlet context={outletContext} />
+}
+
+function OverviewRoute() {
+  return <OverviewDashboard {...useOutletContext()} />
+}
+
+function RainfallRoute() {
+  const { rainfallSummary, monthlyRainfall, dailyRainfall } = useOutletContext()
+  return (
+    <RainfallAnalysis
+      summary={rainfallSummary}
+      daily={dailyRainfall}
+      monthly={monthlyRainfall}
+    />
+  )
+}
+
+function RiverRoute() {
+  const { summary, recentDischarge } = useOutletContext()
+  return <RiverMonitoring summary={summary} recentDischarge={recentDischarge} />
+}
+
+function SettingsRoute() {
+  const { summary, rainfallSummary, apiConnected, apiError } =
+    useOutletContext()
+  return (
+    <SettingsPage
+      summary={summary}
+      rainfallSummary={rainfallSummary}
+      apiConnected={apiConnected}
+      apiError={apiError}
+    />
+  )
+}
+
+function AppShell() {
+  const { session, sessionError, logout } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [summary, setSummary] = useState(null)
   const [recentDischarge, setRecentDischarge] = useState([])
   const [rainfallSummary, setRainfallSummary] = useState(null)
   const [monthlyRainfall, setMonthlyRainfall] = useState([])
   const [dailyRainfall, setDailyRainfall] = useState([])
   const [apiError, setApiError] = useState('')
-  const [activePage, setActivePage] = useState('Overview')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -538,26 +603,14 @@ function App() {
 
     async function fetchDashboardData() {
       try {
-        const endpoints = [
-          '/api/analytics/summary',
-          '/api/analytics/discharge/recent?limit=5',
-          '/api/analytics/rainfall/summary',
-          '/api/analytics/rainfall/monthly',
-          '/api/analytics/rainfall/daily',
-        ]
-        const responses = await Promise.all(
-          endpoints.map((url) =>
-            apiFetch(url, { signal: controller.signal }),
-          ),
-        )
-
-        if (responses.some((response) => !response.ok)) {
-          throw new Error('Could not load dashboard API data')
-        }
-
         const [riverSummary, discharge, rainSummary, monthly, daily] =
-          await Promise.all(responses.map((response) => response.json()))
-
+          await Promise.all([
+            getAnalyticsSummary({ signal: controller.signal }),
+            getRecentDischarge(5, { signal: controller.signal }),
+            getRainfallSummary({ signal: controller.signal }),
+            getMonthlyRainfall({ signal: controller.signal }),
+            getDailyRainfall({ signal: controller.signal }),
+          ])
         setSummary(riverSummary)
         setRecentDischarge(discharge)
         setRainfallSummary(rainSummary)
@@ -576,84 +629,18 @@ function App() {
   }, [])
 
   const apiConnected = Boolean(summary && rainfallSummary)
-
-  function navigateTo(page) {
-    setActivePage(page)
-    setMobileMenuOpen(false)
-  }
-
-  function renderActivePage() {
-    if (activePage === 'Rainfall Analysis') {
-      return (
-        <RainfallAnalysis
-          summary={rainfallSummary}
-          daily={dailyRainfall}
-          monthly={monthlyRainfall}
-        />
-      )
-    }
-
-    if (activePage === 'River Monitoring') {
-      return (
-        <RiverMonitoring
-          summary={summary}
-          recentDischarge={recentDischarge}
-        />
-      )
-    }
-
-    if (activePage === 'Risk Map') {
-      return (
-        <div className="page-content">
-          <div className="welcome-section">
-            <div>
-              <h2>Monitoring Network Map</h2>
-              <p>
-                Explore the locations and metadata of historical monitoring
-                stations.
-              </p>
-            </div>
-            <span className="page-data-label">Station locations only</span>
-          </div>
-          <div className="demo-notice">
-            <Map size={18} />
-            <p>
-              <strong>No risk scores or flood predictions are shown.</strong>{' '}
-              This map displays station locations and recorded attributes only.
-            </p>
-          </div>
-          <article className="panel risk-map-panel">
-            <StationMap />
-          </article>
-        </div>
-      )
-    }
-
-    if (activePage === 'Alerts & Warnings') {
-      return <AlertsPage />
-    }
-
-    if (activePage === 'Settings') {
-      return (
-        <SettingsPage
-          summary={summary}
-          rainfallSummary={rainfallSummary}
-          apiConnected={apiConnected}
-          apiError={apiError}
-        />
-      )
-    }
-
-    return (
-      <OverviewDashboard
-        summary={summary}
-        recentDischarge={recentDischarge}
-        rainfallSummary={rainfallSummary}
-        monthlyRainfall={monthlyRainfall}
-        dailyRainfall={dailyRainfall}
-        apiError={apiError}
-      />
-    )
+  const activeItem = navigationItems.find(
+    (item) => item.path === location.pathname,
+  )
+  const activePage = activeItem?.name ?? 'Workspace'
+  const dashboardData = {
+    summary,
+    recentDischarge,
+    rainfallSummary,
+    monthlyRainfall,
+    dailyRainfall,
+    apiError,
+    apiConnected,
   }
 
   return (
@@ -667,9 +654,10 @@ function App() {
         />
       )}
       <Sidebar
-        activePage={activePage}
+        activePath={location.pathname}
+        role={session.user.role}
         isOpen={mobileMenuOpen}
-        onNavigate={navigateTo}
+        onNavigate={() => setMobileMenuOpen(false)}
       />
 
       <main className="main-content">
@@ -685,28 +673,45 @@ function App() {
               <Menu size={22} />
             </button>
             <div>
-              <p className="breadcrumb">{pageDescriptions[activePage]}</p>
+              <p className="breadcrumb">
+                {pageDescriptions[location.pathname] ?? 'WORKSPACE'}
+              </p>
               <h1>{activePage}</h1>
             </div>
           </div>
 
           <div className="topbar-right">
-            <span className="demo-badge">HISTORICAL + LIVE</span>
-            <div className="profile-avatar">DI</div>
+            <span className="role-badge">{session.user.role.replaceAll('_', ' ')}</span>
+            <span className="profile-avatar" title={session.user.email}>
+              {session.user.email.slice(0, 2).toUpperCase()}
+            </span>
+            <button
+              type="button"
+              className="logout-button"
+              onClick={() => {
+                logout()
+                navigate('/login', { replace: true })
+              }}
+            >
+              <LogOut size={17} />
+              <span>Sign out</span>
+            </button>
           </div>
         </header>
 
         <section className="dashboard-body">
           <div className="demo-notice">
-            <AlertTriangle size={18} />
             <p>
-              <strong>Data transparency:</strong> Phase 1 values are historical
-              observations. Live rainfall is model/reanalysis data and live
-              discharge is simulated GloFAS output. Alerts are simulated for
-              demonstration and are not verified disaster warnings or AI
-              predictions.
+              <strong>Data transparency:</strong> Historical and live source
+              values are identified in their views. Simulated values and
+              model-based advisories remain explicitly labelled; this project
+              is not a replacement for emergency number 112.
             </p>
           </div>
+
+          {sessionError && (
+            <p className="form-error" role="alert">{sessionError}</p>
+          )}
 
           <div className="api-status" role="status">
             <span
@@ -714,14 +719,14 @@ function App() {
             />
             {apiConnected
               ? 'Connected to historical river and rainfall datasets'
-              : apiError || 'Connecting to Python API...'}
+              : apiError || 'Connecting to core-service analytics proxy...'}
           </div>
 
-          {renderActivePage()}
+            <Outlet context={dashboardData} />
 
           <footer className="footer">
             <span>Disaster Intelligence AI</span>
-            <span>Academic project · Historical and live source data</span>
+              <span>Academic project · Coordination and analysis prototype</span>
             <span>
               Weather data by{' '}
               <a
@@ -745,6 +750,66 @@ function App() {
         </section>
       </main>
     </div>
+  )
+}
+
+function AppRoutes() {
+  const { session } = useAuth()
+  const role = session?.user.role
+  const loginRedirect = role === 'SHELTER_MANAGER'
+    ? '/shelters/manage'
+    : role === 'COMMAND_ADMIN' || role === 'RESCUE_TEAM'
+      ? '/command/incidents'
+      : '/overview'
+
+  return (
+    <Routes>
+      <Route
+        path="/login"
+        element={session ? <Navigate to={loginRedirect} replace /> : <LoginPage />}
+      />
+      <Route element={<RequireAuthentication />}>
+        <Route element={<AppShell />}>
+          <Route index element={<Navigate to="/overview" replace />} />
+          <Route path="overview" element={<OverviewRoute />} />
+          <Route path="risk-map" element={<RiskMap role={role} />} />
+          <Route path="rainfall" element={<RainfallRoute />} />
+          <Route path="rivers" element={<RiverRoute />} />
+          <Route path="alerts" element={<AlertsPage />} />
+          <Route path="settings" element={<SettingsRoute />} />
+          <Route element={<RequireRole roles={['CITIZEN']} />}>
+            <Route path="citizen/sos" element={<CitizenSosPage />} />
+            <Route path="check-in" element={<CheckInPage />} />
+          </Route>
+          <Route element={<RequireRole roles={['SHELTER_MANAGER', 'COMMAND_ADMIN']} />}>
+            <Route path="shelters/manage" element={<ShelterManagementPage />} />
+          </Route>
+          <Route element={<RequireRole roles={['RESCUE_TEAM', 'COMMAND_ADMIN']} />}>
+            <Route path="command/incidents" element={<CommandCenterPage />} />
+          </Route>
+          <Route
+            path="*"
+            element={
+              <div className="page-content">
+                <h2>Page not found</h2>
+                <p>Choose a workspace page from the navigation.</p>
+              </div>
+            }
+          />
+        </Route>
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
 
