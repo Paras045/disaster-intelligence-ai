@@ -18,7 +18,7 @@ Open PowerShell in the repository root (`disaster-intelligence-ai`). The
 example environment file is optional; Compose has local-only defaults:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose -f infra/docker-compose.yml up --build -d
 ```
 
