@@ -29,20 +29,7 @@ public class AuthService {
 
     @Transactional
     public AuthResponse register(AuthRequest request) {
-        validateBcryptPasswordLength(request.password());
-        String email = normalizeEmail(request.email());
-        if (users.existsByEmail(email)) {
-            throw new EmailAlreadyRegisteredException();
-        }
-
-        UserAccount user = new UserAccount(
-                email,
-                passwordEncoder.encode(request.password()),
-                UserRole.CITIZEN
-        );
-        AuthResponse response = tokens.issueFor(user);
-        users.save(user);
-        return response;
+        throw new RegistrationDisabledException();
     }
 
     @Transactional
@@ -52,6 +39,9 @@ public class AuthService {
                 .filter(UserAccount::isEnabled)
                 .orElseThrow(InvalidCredentialsException::new);
         if (!passwordEncoder.matches(request.password(), user.getPassword())) {
+            throw new InvalidCredentialsException();
+        }
+        if (user.getRole() == UserRole.CITIZEN) {
             throw new InvalidCredentialsException();
         }
 
@@ -66,7 +56,8 @@ public class AuthService {
         UserAccount user = users.findByEmail(email)
                 .filter(UserAccount::isEnabled)
                 .orElseThrow(InvalidRefreshTokenException::new);
-        if (!tokens.matchesRefreshToken(user, refreshToken)) {
+        if (user.getRole() == UserRole.CITIZEN
+                || !tokens.matchesRefreshToken(user, refreshToken)) {
             throw new InvalidRefreshTokenException();
         }
 

@@ -4,6 +4,7 @@ import com.disasterintelligence.core.auth.EmailAlreadyRegisteredException;
 import com.disasterintelligence.core.auth.InvalidCredentialsException;
 import com.disasterintelligence.core.auth.InvalidPasswordException;
 import com.disasterintelligence.core.auth.InvalidRefreshTokenException;
+import com.disasterintelligence.core.auth.RegistrationDisabledException;
 import com.disasterintelligence.core.analytics.AnalyticsServiceUnavailableException;
 import com.disasterintelligence.core.shelter.InsufficientBedsException;
 import com.disasterintelligence.core.shelter.ShelterNotFoundException;
@@ -15,6 +16,9 @@ import com.disasterintelligence.core.sos.SosQueueUnavailableException;
 import com.disasterintelligence.core.sos.SosRateLimitExceededException;
 import com.disasterintelligence.core.sos.SosSubmissionAuthenticationException;
 import com.disasterintelligence.core.sos.SosUrgencyChangeException;
+import com.disasterintelligence.core.admin.InvalidStaffRoleException;
+import com.disasterintelligence.core.checkin.CheckInNotFoundException;
+import com.disasterintelligence.core.checkin.CheckInRateLimitExceededException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -73,6 +77,58 @@ public class GlobalExceptionHandler {
                 request,
                 Map.of()
         );
+    }
+
+    @ExceptionHandler(RegistrationDisabledException.class)
+    public ResponseEntity<ApiError> handleRegistrationDisabled(WebRequest request) {
+        return response(
+                HttpStatus.FORBIDDEN,
+                "REGISTRATION_DISABLED",
+                "Public registration is disabled; staff accounts are created by a command administrator",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(InvalidStaffRoleException.class)
+    public ResponseEntity<ApiError> handleInvalidStaffRole(WebRequest request) {
+        return response(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_STAFF_ROLE",
+                "Only staff roles may be created",
+                request,
+                Map.of("role", "CITIZEN is not a staff role")
+        );
+    }
+
+    @ExceptionHandler(CheckInNotFoundException.class)
+    public ResponseEntity<ApiError> handleCheckInNotFound(WebRequest request) {
+        return response(
+                HttpStatus.NOT_FOUND,
+                "CHECK_IN_NOT_FOUND",
+                "No matching check-in was found",
+                request,
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(CheckInRateLimitExceededException.class)
+    public ResponseEntity<ApiError> handleCheckInRateLimit(
+            CheckInRateLimitExceededException exception,
+            WebRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(
+                        HttpHeaders.RETRY_AFTER,
+                        Long.toString(exception.retryAfterSeconds())
+                )
+                .body(ApiError.of(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "CHECK_IN_LOOKUP_RATE_LIMITED",
+                        "Check-in lookup rate limit exceeded",
+                        ((ServletWebRequest) request).getRequest().getRequestURI(),
+                        Map.of()
+                ));
     }
 
     @ExceptionHandler(InvalidPasswordException.class)

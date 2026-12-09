@@ -51,10 +51,10 @@ afterEach(() => {
   }
 })
 
-test('login stores both tokens and reads the role from the access token', async () => {
+test('staff login stores both tokens and reads the role from the access token', async () => {
   const accessToken = makeToken({
-    sub: 'citizen@example.test',
-    role: 'CITIZEN',
+    sub: 'admin@example.test',
+    role: 'COMMAND_ADMIN',
     exp: Math.floor(Date.now() / 1000) + 900,
   })
   const refreshToken = 'refresh-token-value'
@@ -62,7 +62,7 @@ test('login stores both tokens and reads the role from the access token', async 
     assert.equal(url, 'http://127.0.0.1:8080/api/auth/login')
     assert.equal(options.method, 'POST')
     assert.deepEqual(JSON.parse(options.body), {
-      email: 'citizen@example.test',
+      email: 'admin@example.test',
       password: 'a-valid-password',
     })
     return new Response(JSON.stringify({ accessToken, refreshToken }), {
@@ -72,14 +72,76 @@ test('login stores both tokens and reads the role from the access token', async 
   }
 
   const session = await login({
-    email: 'citizen@example.test',
+    email: 'admin@example.test',
     password: 'a-valid-password',
   })
 
-  assert.equal(session.user.email, 'citizen@example.test')
-  assert.equal(session.user.role, 'CITIZEN')
+  assert.equal(session.user.email, 'admin@example.test')
+  assert.equal(session.user.role, 'COMMAND_ADMIN')
   assert.equal(globalThis.localStorage.getItem('accessToken'), accessToken)
   assert.equal(globalThis.localStorage.getItem('refreshToken'), refreshToken)
+})
+
+test('a citizen token is not treated as a login session', () => {
+  const citizenToken = makeToken({
+    sub: 'citizen@example.test',
+    role: 'CITIZEN',
+    exp: Math.floor(Date.now() / 1000) + 900,
+  })
+  globalThis.localStorage.setItem('accessToken', citizenToken)
+
+  assert.equal(getAuthSession(), null)
+})
+
+test('public check-in lookup is sent without an authorization token', async () => {
+  const { lookupPublicCheckIn } = await import('./apiClient.js')
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:8080/api/public/check-ins/lookup')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers.has('Authorization'), false)
+    assert.deepEqual(JSON.parse(options.body), {
+      reference_id: 'reference-123',
+      phone_number: '+15551234567',
+    })
+    return new Response(JSON.stringify({
+      found: true,
+      shelter_name: 'Community Shelter',
+      checked_in_at: '2026-07-01T12:00:00Z',
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  const result = await lookupPublicCheckIn({
+    referenceId: 'reference-123',
+    phoneNumber: '+15551234567',
+  })
+
+  assert.equal(result.found, true)
+  assert.equal(result.shelter_name, 'Community Shelter')
+})
+
+test('exact-name check-in lookup is sent without an authorization token', async () => {
+  const { lookupPublicCheckIn } = await import('./apiClient.js')
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(options.headers.has('Authorization'), false)
+    assert.deepEqual(JSON.parse(options.body), {
+      name: 'Asha Patil',
+      phone_number: '+15551234567',
+    })
+    return new Response(JSON.stringify({ found: false }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  const result = await lookupPublicCheckIn({
+    name: ' Asha Patil ',
+    phoneNumber: '+15551234567',
+  })
+
+  assert.equal(result.found, false)
 })
 
 test('a 401 refreshes the stored JWT and retries the original endpoint once', async () => {

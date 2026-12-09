@@ -5,18 +5,21 @@ import numpy as np
 import pandas as pd
 
 from .features import DISCHARGE_FEATURES, HORIZONS
+from ..triggers import FLOOD_LABEL, FloodTriggerConfig, TRIGGER_PRESENTATION
 
-RISK_LABEL = "high-flow indicator"
+TRIGGER_LABEL = FLOOD_LABEL
 SOURCE_LIMITATION = (
     "Current discharge is simulated GloFAS output; the model was trained on "
     "historical manual discharge records. Treat these experimental forecasts "
-    "as indicative only. They are not flood predictions."
+    "as indicative only. This is not a flood warning."
 )
 
 
 def compute_station_thresholds(
     daily_history: pd.DataFrame,
+    config: FloodTriggerConfig | None = None,
 ) -> list[dict[str, object]]:
+    trigger_config = config or FloodTriggerConfig.from_env()
     required = {"station", "date", "discharge"}
     missing = required - set(daily_history.columns)
     if missing:
@@ -40,8 +43,9 @@ def compute_station_thresholds(
         values = group["discharge"].to_numpy(dtype=float)
         thresholds.append({
             "station_id": str(station),
-            "p90_discharge": float(np.quantile(values, 0.90)),
-            "p95_discharge": float(np.quantile(values, 0.95)),
+            "p90_discharge": float(np.quantile(values, trigger_config.p90_quantile)),
+            "p95_discharge": float(np.quantile(values, trigger_config.p95_quantile)),
+            "p99_discharge": float(np.quantile(values, trigger_config.p99_quantile)),
             "history_count": int(values.size),
             "history_start": group["date"].min().date(),
             "history_end": group["date"].max().date(),
@@ -49,20 +53,27 @@ def compute_station_thresholds(
     return thresholds
 
 
-def classify_high_flow(
+def classify_daily_flow(
     discharge: float,
     p90_discharge: float,
     p95_discharge: float,
+    p99_discharge: float,
+    rainfall_mm_24h: float | None,
+    config: FloodTriggerConfig,
 ) -> str:
-    if not np.isfinite([discharge, p90_discharge, p95_discharge]).all():
+    if not np.isfinite(
+        [discharge, p90_discharge, p95_discharge, p99_discharge]
+    ).all():
         raise ValueError("Discharge and thresholds must be finite")
-    if p90_discharge > p95_discharge:
-        raise ValueError("P90 threshold must not exceed the P95 threshold")
+    if not p90_discharge <= p95_discharge <= p99_discharge:
+        raise ValueError("Discharge thresholds must be nondecreasing")
+    if discharge > p99_discharge:
+        return "TRIGGER_3"
     if discharge > p95_discharge:
-        return "HIGH"
+        return "TRIGGER_2"
     if discharge > p90_discharge:
-        return "ELEVATED"
-    return "NORMAL"
+        return "TRIGGER_1"
+    return "NONE"
 
 
 def _as_utc_datetime(value: object) -> datetime:
@@ -231,7 +242,7 @@ class DischargePredictionService:
                 "data_age_seconds": data_age,
                 "maximum_data_age_seconds": self._maximum_data_age_seconds,
                 "forecasts": [],
-                "label": RISK_LABEL,
+                "label": TRIGGER_LABEL,
             }
         if thresholds is None:
             raise ValueError(f"No historical discharge thresholds for {station_id}")
@@ -321,19 +332,57 @@ class DischargePredictionService:
                     "upper_m3s": prediction + error_value,
                 }
 
+            rainfall_value = (
+                rainfall_context["rainfall_mm"]
+                if rainfall_context and not rainfall_context["is_stale"]
+                else None
+            )
+            daily_level = classify_daily_flow(
+                prediction,
+                float(thresholds["p90_discharge"]),
+                float(thresholds["p95_discharge"]),
+                float(thresholds["p99_discharge"]),
+                rainfall_value,
+                FloodTriggerConfig.from_env(),
+            )
+            presentation = TRIGGER_PRESENTATION[daily_level]
+            reasons = []
+            if prediction > float(thresholds["p90_discharge"]):
+                quantile = (
+                    "p99_discharge"
+                    if prediction > float(thresholds["p99_discharge"])
+                    else "p95_discharge"
+                    if prediction > float(thresholds["p95_discharge"])
+                    else "p90_discharge"
+                )
+                reasons.append({
+                    "name": "forecast_discharge_m3s",
+                    "value": prediction,
+                    "threshold": float(thresholds[quantile]),
+                    "operator": ">",
+                })
+            if (
+                daily_level == "TRIGGER_3"
+                and rainfall_value is not None
+            ):
+                reasons.append({
+                    "name": "forecast_rainfall_mm_24h",
+                    "value": rainfall_value,
+                    "threshold": FloodTriggerConfig.from_env().heavy_rain_mm_24h,
+                    "operator": ">=",
+                })
             predictions.append({
                 "forecast_date": target_date.isoformat(),
                 "horizon_days": horizon,
                 "discharge_m3s": prediction,
-                "risk_level": classify_high_flow(
-                    prediction,
-                    float(thresholds["p90_discharge"]),
-                    float(thresholds["p95_discharge"]),
-                ),
-                "risk_label": RISK_LABEL,
+                "trigger_level": daily_level,
+                "trigger_label": presentation["label"],
+                "trigger_color": presentation["color"],
+                "reason_values": reasons,
                 "thresholds_m3s": {
                     "p90": float(thresholds["p90_discharge"]),
                     "p95": float(thresholds["p95_discharge"]),
+                    "p99": float(thresholds["p99_discharge"]),
                 },
                 "uncertainty": uncertainty,
                 "rainfall_forecast_context": rainfall_context,
@@ -343,7 +392,7 @@ class DischargePredictionService:
             "status": "experimental_forecast",
             "station_id": station_id,
             "forecast_basis": "river discharge forecast; not a flood prediction",
-            "label": RISK_LABEL,
+            "label": TRIGGER_LABEL,
             "model": {
                 "name": self._metadata["model_name"],
                 "version": self._metadata["version"],

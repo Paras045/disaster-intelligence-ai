@@ -62,4 +62,24 @@ public class AnalyticsProxyController {
     public JsonNode predictStation(@PathVariable String stationName) {
         return analytics.post("/predict/stations/{stationName}", stationName);
     }
+
+    @GetMapping("/triggers/flood/stations/{stationName}")
+    public JsonNode floodStationTrigger(@PathVariable String stationName) {
+        return analytics.get("/api/triggers/flood/stations/{stationName}", stationName);
+    }
+
+    @GetMapping("/triggers/drought/stations/{stationName}")
+    public JsonNode droughtStationTrigger(@PathVariable String stationName) {
+        return analytics.get("/api/triggers/drought/stations/{stationName}", stationName);
+    }
+
+    @GetMapping("/triggers/drought/districts")
+    public JsonNode droughtDistrictTriggers() {
+        return analytics.get("/api/triggers/drought/districts");
+    }
+
+    @GetMapping("/districts")
+    public JsonNode districts() {
+        return analytics.get("/api/districts");
+    }
 }

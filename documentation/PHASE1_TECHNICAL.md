@@ -99,11 +99,11 @@ measurements.
 
 ## 5. Frontend and backend setup
 
-Use the instructions in the repository [README](../README.md) to create the
-Python virtual environment, install dependencies, launch Uvicorn, install
-frontend packages, and run Vite. In local development the frontend is normally
-served at `http://localhost:5173`, which is the origin allowed by the API's
-development CORS settings.
+Use the [repository README](../README.md) for the monorepo setup and local
+Compose environment. The frontend and analytics service can also be started
+independently using their respective READMEs. In local development the
+frontend is normally served at `http://localhost:5173`, which is the origin
+allowed by the API's development CORS settings.
 
 ## 6. Tests and validation
 
@@ -115,17 +115,20 @@ npm run lint
 npm run build
 ```
 
-Backend (from the activated `ml-service` virtual environment):
+Analytics service (from the activated `analytics-service` virtual environment):
 
 ```powershell
+cd D:\disaster-intelligence-ai\analytics-service
 python -m compileall -q src
 python -m unittest discover -s tests -v
 ```
 
-The route tests use FastAPI's in-process `TestClient` and the checked-in
+The route tests use FastAPI's in-process `TestClient` and the repository
 datasets. They check response status, key counts, and representative payload
 shapes. They do not replace browser-based layout/accessibility testing or
-validation against authoritative hydrological criteria.
+validation against authoritative hydrological criteria. The separate
+`core-service` health endpoint and container setup are documented in the
+repository README.
 
 ## 7. Known limitations and safe interpretation
 

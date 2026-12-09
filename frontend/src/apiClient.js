@@ -4,6 +4,7 @@ const API_BASE_URL = (
 
 const ACCESS_TOKEN_KEY = 'accessToken'
 const REFRESH_TOKEN_KEY = 'refreshToken'
+const STAFF_ROLES = ['COMMAND_ADMIN', 'RESCUE_TEAM', 'SHELTER_MANAGER']
 
 let refreshInFlight = null
 
@@ -50,7 +51,7 @@ export function getStoredTokens() {
 export function getAuthSession() {
   const { accessToken, refreshToken } = getStoredTokens()
   const claims = accessToken ? decodeToken(accessToken) : null
-  if (!claims?.sub || !claims?.role) {
+  if (!claims?.sub || !STAFF_ROLES.includes(claims.role)) {
     return null
   }
 
@@ -248,6 +249,49 @@ export function getStationForecast(stationId, options = {}) {
     `/api/analytics/predict/stations/${encodeURIComponent(stationId)}`,
     { ...options, method: 'POST' },
   )
+}
+
+export function getFloodStationTrigger(stationId, options = {}) {
+  return request(
+    `/api/analytics/triggers/flood/stations/${encodeURIComponent(stationId)}`,
+    options,
+  )
+}
+
+export function getDroughtStationTrigger(stationId, options = {}) {
+  return request(
+    `/api/analytics/triggers/drought/stations/${encodeURIComponent(stationId)}`,
+    options,
+  )
+}
+
+export function getDistrictDroughtTriggers(options = {}) {
+  return request('/api/analytics/triggers/drought/districts', options)
+}
+
+export function getDistrictBoundaries(options = {}) {
+  return request('/api/analytics/districts', options)
+}
+
+export function getActiveAlerts(options = {}) {
+  return request('/api/alerts', options)
+}
+
+export function lookupPublicCheckIn(
+  { referenceId, name, phoneNumber },
+  options = {},
+) {
+  const reference = referenceId?.trim()
+  const exactName = name?.trim()
+  return request('/api/public/check-ins/lookup', {
+    ...options,
+    method: 'POST',
+    body: {
+      ...(reference ? { reference_id: reference } : {}),
+      ...(exactName ? { name: exactName } : {}),
+      phone_number: phoneNumber,
+    },
+  })
 }
 
 export function getNearbyShelters(

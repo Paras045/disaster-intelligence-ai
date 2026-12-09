@@ -52,14 +52,15 @@ function CitizenSosPage() {
       <div className="welcome-section">
         <div>
           <h2>Request assistance</h2>
-          <p>Submit an SOS report to the coordination service.</p>
+          <p>Submit an SOS report without creating an account.</p>
         </div>
-        <span className="page-data-label">Citizen report</span>
+        <span className="page-data-label">Public report</span>
       </div>
 
       <div className="demo-notice">
         This coordination prototype is not a replacement for emergency number
-        112. For immediate danger, contact local emergency services.
+        112. For immediate danger, contact local emergency services. Anonymous
+        reports require a contact phone number and are marked unverified.
       </div>
 
       <article className="panel operations-panel">

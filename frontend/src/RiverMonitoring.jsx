@@ -10,7 +10,8 @@ import {
 } from 'recharts'
 
 import StationMap from './StationMap'
-import { getLiveStation, getStationHistory } from './apiClient'
+import { getFloodStationTrigger, getLiveStation, getStationHistory } from './apiClient'
+import { TriggerDetails, TriggerLegend } from './TriggerUI'
 
 function RiverMonitoring({ summary, recentDischarge }) {
   const [selectedStation, setSelectedStation] = useState(null)
@@ -20,8 +21,12 @@ function RiverMonitoring({ summary, recentDischarge }) {
   const [liveFeed, setLiveFeed] = useState(null)
   const [loadingLiveFeed, setLoadingLiveFeed] = useState(false)
   const [liveFeedError, setLiveFeedError] = useState('')
+  const [floodTrigger, setFloodTrigger] = useState(null)
+  const [triggerLoading, setTriggerLoading] = useState(false)
+  const [triggerError, setTriggerError] = useState('')
 
   const handleStationSelect = useCallback((station) => {
+    setFloodTrigger(null)
     setSelectedStation(station)
   }, [])
 
@@ -55,6 +60,38 @@ function RiverMonitoring({ summary, recentDischarge }) {
     }
 
     fetchStationHistory()
+    return () => controller.abort()
+  }, [selectedStation])
+
+  useEffect(() => {
+    if (!selectedStation?.station) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+
+    async function fetchFloodTrigger() {
+      setTriggerLoading(true)
+      setTriggerError('')
+      try {
+        setFloodTrigger(
+          await getFloodStationTrigger(selectedStation.station, {
+            signal: controller.signal,
+          }),
+        )
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          setTriggerError(error.message)
+          setFloodTrigger(null)
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setTriggerLoading(false)
+        }
+      }
+    }
+
+    fetchFloodTrigger()
     return () => controller.abort()
   }, [selectedStation])
 
@@ -107,6 +144,8 @@ function RiverMonitoring({ summary, recentDischarge }) {
         </div>
         <span className="page-data-label">Historical river observations</span>
       </div>
+
+      <TriggerLegend />
 
       <section className="stats-grid analysis-metrics river-metrics">
         <article className="stat-card analysis-metric">
@@ -247,6 +286,15 @@ function RiverMonitoring({ summary, recentDischarge }) {
                   </dd>
                 </div>
               </dl>
+            )}
+            {selectedStation && (
+              triggerLoading ? (
+                <p>Loading the station flood trigger...</p>
+              ) : triggerError ? (
+                <p className="api-error" role="alert">{triggerError}</p>
+              ) : (
+                <TriggerDetails trigger={floodTrigger} title="Station flood trigger" />
+              )
             )}
           </article>
 

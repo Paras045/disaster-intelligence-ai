@@ -10,6 +10,8 @@ import {
 import MarkerClusterGroup from 'react-leaflet-cluster'
 
 import {
+  getDroughtStationTrigger,
+  getFloodStationTrigger,
   getLiveStation,
   getNearbyShelters,
   getShelters,
@@ -17,6 +19,8 @@ import {
   getStations,
 } from './apiClient'
 import NotAvailableYet from './NotAvailableYet'
+import { TriggerDetails, TriggerLegend } from './TriggerUI'
+import { formatTriggerReason, triggerMapColor } from './triggers'
 import 'leaflet/dist/leaflet.css'
 import './RiskMap.css'
 
@@ -57,9 +61,11 @@ function RiskStationMarker({ station }) {
     requested.current = true
     setLoading(true)
     const id = stationId(station)
-    const [liveResult, forecastResult] = await Promise.allSettled([
+    const [liveResult, forecastResult, floodResult, droughtResult] = await Promise.allSettled([
       getLiveStation(id),
       getStationForecast(id),
+      getFloodStationTrigger(id),
+      getDroughtStationTrigger(id),
     ])
     const nextErrors = []
     const nextDetails = {}
@@ -73,6 +79,16 @@ function RiskStationMarker({ station }) {
       nextDetails.forecast = forecastResult.value
     } else {
       nextErrors.push(`7-day forecast: ${forecastResult.reason.message}`)
+    }
+    if (floodResult.status === 'fulfilled') {
+      nextDetails.floodTrigger = floodResult.value
+    } else {
+      nextErrors.push(`Flood trigger: ${floodResult.reason.message}`)
+    }
+    if (droughtResult.status === 'fulfilled') {
+      nextDetails.droughtTrigger = droughtResult.value
+    } else {
+      nextErrors.push(`Drought trigger: ${droughtResult.reason.message}`)
     }
 
     setDetails(nextDetails)
@@ -93,7 +109,9 @@ function RiskStationMarker({ station }) {
       pathOptions={{
         color: '#ffffff',
         weight: 2,
-        fillColor: '#1684c7',
+        fillColor: details?.floodTrigger
+          ? triggerMapColor(details.floodTrigger.trigger_level)
+          : '#1684c7',
         fillOpacity: 0.9,
       }}
       eventHandlers={{ click: loadDetails }}
@@ -131,7 +149,7 @@ function RiskStationMarker({ station }) {
           )}
           {forecast && (
             <section>
-              <strong>7-day high-flow indicator</strong>
+              <strong>7-day flood trigger forecast</strong>
               {forecast.status === 'insufficient_current_data' ? (
                 <p>Insufficient current data; no discharge forecast is shown.</p>
               ) : predictions.length > 0 ? (
@@ -139,21 +157,30 @@ function RiskStationMarker({ station }) {
                   <p key={item.forecast_date}>
                     {item.forecast_date}: {formatValue(item.discharge_m3s, 'm³/s')}
                     {' · '}
-                    {item.risk_level ?? 'Unavailable'}
+                    {item.trigger_level ?? 'Unavailable'}
                     {' · data age '}
                     {formatAge(forecast.current_data?.data_age_seconds)}
+                    {item.reason_values?.length > 0 && (
+                      <span> · {item.reason_values.map(formatTriggerReason).join(', ')}</span>
+                    )}
                   </p>
                 ))
               ) : (
                 <p>No forecast values are available.</p>
               )}
               <small>
-                Model-based advisory, not a flood prediction.{' '}
+                Model-based advisory, not a flood warning.{' '}
                 {forecast.model?.version
                   ? `Model ${forecast.model.version}.`
                   : ''}
               </small>
             </section>
+          )}
+          {details?.floodTrigger && (
+            <TriggerDetails trigger={details.floodTrigger} title="Flood trigger" />
+          )}
+          {details?.droughtTrigger && (
+            <TriggerDetails trigger={details.droughtTrigger} title="District drought trigger" />
           )}
           {!details && !loading && (
             <p>Select the station marker to load current data.</p>
@@ -354,6 +381,8 @@ function RiskMap({ role }) {
         </div>
       </article>
 
+      <TriggerLegend />
+
       {!canMapAllShelters && (
         <article className="panel">
           <div className="panel-heading">
@@ -392,8 +421,9 @@ function RiskMap({ role }) {
 
       <p className="data-source-note">
         Station popups show model/reanalysis or simulated values exactly as
-        identified by the API, their data age, and the 7-day high-flow
-        indicator. This is not a flood prediction or emergency-warning service.
+        identified by the API, their data age, shared trigger levels, and
+        reason values. Flood triggers are model-based advisories, not flood
+        warnings; drought triggers are not official declarations.
       </p>
     </div>
   )

@@ -45,6 +45,7 @@ import RiskMap from './RiskMap'
 import StationMap from './StationMap'
 import {
   getAnalyticsSummary,
+  getActiveAlerts,
   getDailyRainfall,
   getMonthlyRainfall,
   getRainfallSummary,
@@ -58,20 +59,24 @@ import CommandCenterPage from './CommandCenterPage'
 import LoginPage from './LoginPage'
 import NotAvailableYet from './NotAvailableYet'
 import ShelterManagementPage from './ShelterManagementPage'
+import DistrictDroughtPage from './DistrictDroughtPage'
+import { TriggerDetails, TriggerLegend } from './TriggerUI'
+import { triggerFromAlert } from './triggers'
 import './App.css'
 import './Operations.css'
 
 const navigationItems = [
-  { name: 'Overview', path: '/overview', icon: LayoutDashboard, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
-  { name: 'Risk Map', path: '/risk-map', icon: Map, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
-  { name: 'Rainfall Analysis', path: '/rainfall', icon: CloudRain, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
-  { name: 'River Monitoring', path: '/rivers', icon: Waves, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
-  { name: 'Alerts & Warnings', path: '/alerts', icon: Bell, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
-  { name: 'Request assistance', path: '/citizen/sos', icon: ShieldAlert, roles: ['CITIZEN'] },
-  { name: 'Mark myself safe', path: '/check-in', icon: UserCheck, roles: ['CITIZEN'] },
+  { name: 'Overview', path: '/overview', icon: LayoutDashboard, public: true },
+  { name: 'Risk Map', path: '/risk-map', icon: Map, public: true },
+  { name: 'District drought', path: '/drought', icon: Droplets, public: true },
+  { name: 'Rainfall Analysis', path: '/rainfall', icon: CloudRain, public: true },
+  { name: 'River Monitoring', path: '/rivers', icon: Waves, public: true },
+  { name: 'Alerts & Warnings', path: '/alerts', icon: Bell, public: true },
+  { name: 'Request assistance', path: '/citizen/sos', icon: ShieldAlert, public: true },
+  { name: 'Check-in lookup', path: '/check-in', icon: UserCheck, public: true },
   { name: 'Shelter management', path: '/shelters/manage', icon: House, roles: ['SHELTER_MANAGER', 'COMMAND_ADMIN'] },
   { name: 'Command center', path: '/command/incidents', icon: LifeBuoy, roles: ['RESCUE_TEAM', 'COMMAND_ADMIN'] },
-  { name: 'Settings', path: '/settings', icon: Settings, roles: ['CITIZEN', 'RESCUE_TEAM', 'SHELTER_MANAGER', 'COMMAND_ADMIN'] },
+  { name: 'Settings', path: '/settings', icon: Settings, public: true },
 ]
 
 const stats = [
@@ -108,18 +113,21 @@ const stats = [
 const pageDescriptions = {
   '/overview': 'WORKSPACE / OVERVIEW',
   '/risk-map': 'WORKSPACE / RISK MAP',
+  '/drought': 'ANALYSIS / DISTRICT DROUGHT',
   '/rainfall': 'ANALYSIS / RAINFALL',
   '/rivers': 'MONITORING / RIVERS',
   '/alerts': 'WORKSPACE / ALERTS',
-  '/citizen/sos': 'CITIZEN / REQUEST ASSISTANCE',
-  '/check-in': 'CITIZEN / CHECK-IN',
+  '/citizen/sos': 'PUBLIC / REQUEST ASSISTANCE',
+  '/check-in': 'PUBLIC / CHECK-IN',
   '/shelters/manage': 'SHELTER / MANAGEMENT',
   '/command/incidents': 'COMMAND / INCIDENTS',
   '/settings': 'WORKSPACE / SETTINGS',
 }
 
 function Sidebar({ activePath, role, isOpen, onNavigate }) {
-  const visibleItems = navigationItems.filter((item) => item.roles.includes(role))
+  const visibleItems = navigationItems.filter(
+    (item) => item.public || item.roles?.includes(role),
+  )
 
   return (
     <aside className={`sidebar ${isOpen ? 'sidebar-open' : ''}`}>
@@ -160,11 +168,16 @@ function Sidebar({ activePath, role, isOpen, onNavigate }) {
         <div className="system-status">
           <div className="status-dot" />
           <div>
-            <strong>Core service connected</strong>
-            <p>Authenticated requests · role {role.replaceAll('_', ' ')}</p>
+            <strong>{role ? 'Staff workspace' : 'Public coordination access'}</strong>
+            <p>{role ? `Staff role ${role.replaceAll('_', ' ')}` : 'Public access · no account required'}</p>
           </div>
         </div>
         <p className="version">DISASTER INTELLIGENCE AI · v0.1</p>
+        {!role && (
+          <NavLink className="staff-login-link" to="/login" onClick={onNavigate}>
+            Staff login
+          </NavLink>
+        )}
       </div>
     </aside>
   )
@@ -428,34 +441,64 @@ function OverviewDashboard({
 }
 
 function AlertsPage() {
+  const [alerts, setAlerts] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getActiveAlerts({ signal: controller.signal })
+      .then((result) => setAlerts(Array.isArray(result) ? result : []))
+      .catch((requestError) => {
+        if (requestError.name !== 'AbortError') {
+          setError(requestError.message)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false)
+        }
+      })
+    return () => controller.abort()
+  }, [])
+
+  const triggerAlerts = alerts
+    .map((alert) => ({ alert, trigger: triggerFromAlert(alert) }))
+    .filter((entry) => entry.trigger)
+
   return (
     <div className="page-content">
       <div className="welcome-section">
         <div>
-          <h2>Alerts &amp; Warnings</h2>
-          <p>Alert records will be loaded from core-service when its list API is available.</p>
+          <h2>Alerts and advisories</h2>
+          <p>Active trigger changes from the coordination service.</p>
         </div>
       </div>
+      <TriggerLegend />
       <article className="panel alerts-page-panel">
         <div className="panel-heading">
           <div>
-            <h3>Alert labels</h3>
-            <p>Labels remain visible without displaying invented alert records.</p>
+            <h3>Active trigger alerts</h3>
+            <p>Trigger records include the computed reason values and advisory label.</p>
           </div>
         </div>
-        <div className="alert-label-legend">
-          <span className="simulated-label">SIMULATED</span>
-          <p>Identifies simulated values; it does not represent a measured observation.</p>
-          <span className="model-advisory-label">MODEL-BASED ADVISORY</span>
-          <p>
-            Identifies a model high-flow indicator. It is not a flood prediction
-            or an emergency warning.
-          </p>
-        </div>
-        <NotAvailableYet
-          feature="Live alert records"
-          explanation="The core service currently has no alerts-list endpoint. No alerts are fetched or represented here."
-        />
+        {loading ? (
+          <p>Loading active trigger alerts...</p>
+        ) : error ? (
+          <p className="api-error" role="alert">{error}</p>
+        ) : triggerAlerts.length > 0 ? (
+          <div className="trigger-alert-list">
+            {triggerAlerts.map(({ alert, trigger }) => (
+              <TriggerDetails
+                key={alert.id}
+                trigger={trigger}
+                title={alert.title}
+              />
+            ))}
+          </div>
+        ) : (
+          <p>No active trigger alerts are recorded.</p>
+        )}
       </article>
     </div>
   )
@@ -655,7 +698,7 @@ function AppShell() {
       )}
       <Sidebar
         activePath={location.pathname}
-        role={session.user.role}
+        role={session?.user.role}
         isOpen={mobileMenuOpen}
         onNavigate={() => setMobileMenuOpen(false)}
       />
@@ -681,21 +724,29 @@ function AppShell() {
           </div>
 
           <div className="topbar-right">
-            <span className="role-badge">{session.user.role.replaceAll('_', ' ')}</span>
-            <span className="profile-avatar" title={session.user.email}>
-              {session.user.email.slice(0, 2).toUpperCase()}
-            </span>
-            <button
-              type="button"
-              className="logout-button"
-              onClick={() => {
-                logout()
-                navigate('/login', { replace: true })
-              }}
-            >
-              <LogOut size={17} />
-              <span>Sign out</span>
-            </button>
+            {session ? (
+              <>
+                <span className="role-badge">{session.user.role.replaceAll('_', ' ')}</span>
+                <span className="profile-avatar" title={session.user.email}>
+                  {session.user.email.slice(0, 2).toUpperCase()}
+                </span>
+                <button
+                  type="button"
+                  className="logout-button"
+                  onClick={() => {
+                    logout()
+                    navigate('/login', { replace: true })
+                  }}
+                >
+                  <LogOut size={17} />
+                  <span>Sign out</span>
+                </button>
+              </>
+            ) : (
+              <NavLink className="staff-login-link" to="/login">
+                Staff login
+              </NavLink>
+            )}
           </div>
         </header>
 
@@ -746,6 +797,11 @@ function AppShell() {
               </a>
               )
             </span>
+            <span>
+              District boundaries: geoBoundaries / Pathways Data, 2021
+              {' '}(ODbL 1.0); Maharashtra filter: DataMeet India, 2011
+              {' '}(CC BY 2.5 India).
+            </span>
           </footer>
         </section>
       </main>
@@ -768,37 +824,36 @@ function AppRoutes() {
         path="/login"
         element={session ? <Navigate to={loginRedirect} replace /> : <LoginPage />}
       />
-      <Route element={<RequireAuthentication />}>
-        <Route element={<AppShell />}>
-          <Route index element={<Navigate to="/overview" replace />} />
-          <Route path="overview" element={<OverviewRoute />} />
-          <Route path="risk-map" element={<RiskMap role={role} />} />
-          <Route path="rainfall" element={<RainfallRoute />} />
-          <Route path="rivers" element={<RiverRoute />} />
-          <Route path="alerts" element={<AlertsPage />} />
-          <Route path="settings" element={<SettingsRoute />} />
-          <Route element={<RequireRole roles={['CITIZEN']} />}>
-            <Route path="citizen/sos" element={<CitizenSosPage />} />
-            <Route path="check-in" element={<CheckInPage />} />
-          </Route>
+      <Route element={<AppShell />}>
+        <Route index element={<Navigate to="/overview" replace />} />
+        <Route path="overview" element={<OverviewRoute />} />
+        <Route path="risk-map" element={<RiskMap role={role} />} />
+        <Route path="drought" element={<DistrictDroughtPage />} />
+        <Route path="rainfall" element={<RainfallRoute />} />
+        <Route path="rivers" element={<RiverRoute />} />
+        <Route path="alerts" element={<AlertsPage />} />
+        <Route path="settings" element={<SettingsRoute />} />
+        <Route path="citizen/sos" element={<CitizenSosPage />} />
+        <Route path="check-in" element={<CheckInPage />} />
+        <Route element={<RequireAuthentication />}>
           <Route element={<RequireRole roles={['SHELTER_MANAGER', 'COMMAND_ADMIN']} />}>
             <Route path="shelters/manage" element={<ShelterManagementPage />} />
           </Route>
           <Route element={<RequireRole roles={['RESCUE_TEAM', 'COMMAND_ADMIN']} />}>
             <Route path="command/incidents" element={<CommandCenterPage />} />
           </Route>
-          <Route
-            path="*"
-            element={
-              <div className="page-content">
-                <h2>Page not found</h2>
-                <p>Choose a workspace page from the navigation.</p>
-              </div>
-            }
-          />
         </Route>
+        <Route
+          path="*"
+          element={
+            <div className="page-content">
+              <h2>Page not found</h2>
+              <p>Choose a public page or sign in with a staff account.</p>
+            </div>
+          }
+        />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/overview" replace />} />
     </Routes>
   )
 }

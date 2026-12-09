@@ -36,13 +36,14 @@ class PostgresPredictionStore:
         self.ensure_schema()
         statement = """
             INSERT INTO station_discharge_thresholds
-                (station_id, source, p90_discharge, p95_discharge,
+                (station_id, source, p90_discharge, p95_discharge, p99_discharge,
                  history_count, history_start, history_end, computed_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
             ON CONFLICT (station_id, source)
             DO UPDATE SET
                 p90_discharge = EXCLUDED.p90_discharge,
                 p95_discharge = EXCLUDED.p95_discharge,
+                p99_discharge = EXCLUDED.p99_discharge,
                 history_count = EXCLUDED.history_count,
                 history_start = EXCLUDED.history_start,
                 history_end = EXCLUDED.history_end,
@@ -54,6 +55,7 @@ class PostgresPredictionStore:
                 source,
                 row["p90_discharge"],
                 row["p95_discharge"],
+                row["p99_discharge"],
                 row["history_count"],
                 row["history_start"],
                 row["history_end"],
@@ -79,7 +81,8 @@ class PostgresPredictionStore:
             with self._connect() as connection:
                 row = connection.execute(
                     """
-                        SELECT p90_discharge, p95_discharge, history_count,
+                        SELECT p90_discharge, p95_discharge, p99_discharge,
+                               history_count,
                                history_start, history_end
                         FROM station_discharge_thresholds
                         WHERE station_id = %s AND source = %s
@@ -95,9 +98,10 @@ class PostgresPredictionStore:
         return {
             "p90_discharge": row[0],
             "p95_discharge": row[1],
-            "history_count": row[2],
-            "history_start": row[3],
-            "history_end": row[4],
+            "p99_discharge": row[2],
+            "history_count": row[3],
+            "history_start": row[4],
+            "history_end": row[5],
         }
 
     def read_prediction_inputs(
@@ -194,6 +198,45 @@ class PostgresPredictionStore:
             "rainfall_forecasts": [
                 self._forecast_record(row) for row in forecast_rows
             ],
+        }
+
+    def read_latest_discharges(
+        self,
+        station_ids: Sequence[str],
+        as_of: date,
+    ) -> dict[str, dict[str, object]]:
+        self.ensure_schema()
+        if not station_ids:
+            return {}
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """
+                        SELECT DISTINCT ON (station_id)
+                               station_id, "date", discharge, source, data_kind,
+                               fetched_at, is_stale
+                        FROM live_observations
+                        WHERE station_id = ANY(%s)
+                          AND data_kind = 'SIMULATED_GLOFAS'
+                          AND "date" <= %s
+                        ORDER BY station_id, "date" DESC, fetched_at DESC
+                    """,
+                    (list(station_ids), as_of),
+                ).fetchall()
+        except psycopg.Error as error:
+            raise PredictionStoreUnavailable(
+                "Could not read current station discharge values"
+            ) from error
+        return {
+            row[0]: {
+                "date": row[1],
+                "discharge": row[2],
+                "source": row[3],
+                "data_kind": row[4],
+                "fetched_at": row[5],
+                "is_stale": row[6],
+            }
+            for row in rows
         }
 
     def _connect(self):

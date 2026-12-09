@@ -14,9 +14,10 @@ from src import api
 from src.forecasting.prediction import (
     DischargePredictionService,
     build_current_features,
-    classify_high_flow,
+    classify_daily_flow,
     compute_station_thresholds,
 )
+from src.triggers import FloodTriggerConfig
 
 
 class HighFlowThresholdTests(unittest.TestCase):
@@ -39,11 +40,21 @@ class HighFlowThresholdTests(unittest.TestCase):
         self.assertEqual(thresholds[0]["p90_discharge"], 38.0)
         self.assertEqual(thresholds[0]["p95_discharge"], 39.0)
 
-    def test_thresholds_map_strictly_to_high_flow_indicator_levels(self):
-        self.assertEqual(classify_high_flow(90, 90, 100), "NORMAL")
-        self.assertEqual(classify_high_flow(90.1, 90, 100), "ELEVATED")
-        self.assertEqual(classify_high_flow(100, 90, 100), "ELEVATED")
-        self.assertEqual(classify_high_flow(100.1, 90, 100), "HIGH")
+    def test_thresholds_map_strictly_to_shared_trigger_levels(self):
+        config = FloodTriggerConfig()
+        self.assertEqual(classify_daily_flow(90, 90, 100, 120, 0, config), "NONE")
+        self.assertEqual(
+            classify_daily_flow(90.1, 90, 100, 120, 0, config),
+            "TRIGGER_1",
+        )
+        self.assertEqual(
+            classify_daily_flow(100.1, 90, 100, 120, 0, config),
+            "TRIGGER_2",
+        )
+        self.assertEqual(
+            classify_daily_flow(120.1, 90, 100, 120, 0, config),
+            "TRIGGER_3",
+        )
 
 
 class CurrentPredictionFeatureTests(unittest.TestCase):
@@ -151,6 +162,7 @@ class DischargePredictionServiceTests(unittest.TestCase):
         self.thresholds = {
             "p90_discharge": 90.0,
             "p95_discharge": 100.0,
+            "p99_discharge": 120.0,
             "history_count": 100,
             "history_start": date(2001, 1, 1),
             "history_end": date(2025, 12, 31),
@@ -188,7 +200,7 @@ class DischargePredictionServiceTests(unittest.TestCase):
         self.assertIsNone(result["data_age_seconds"])
         self.assertEqual(result["forecasts"], [])
 
-    def test_predictions_include_high_flow_levels_age_version_and_error_range(self):
+    def test_predictions_include_trigger_levels_age_version_and_error_range(self):
         service = DischargePredictionService(self.bundle, 36 * 60 * 60)
 
         result = service.predict(
@@ -199,13 +211,16 @@ class DischargePredictionServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "experimental_forecast")
-        self.assertEqual(result["label"], "high-flow indicator")
+        self.assertEqual(
+            result["label"],
+            "high-flow trigger, model-based advisory, not a flood warning",
+        )
         self.assertEqual(result["model"]["version"], "1.0.0")
         self.assertEqual(result["current_data"]["data_kind"], "SIMULATED_GLOFAS")
         self.assertEqual(len(result["forecasts"]), 7)
         self.assertEqual(
-            [row["risk_level"] for row in result["forecasts"][:3]],
-            ["NORMAL", "ELEVATED", "HIGH"],
+            [row["trigger_level"] for row in result["forecasts"][:3]],
+            ["NONE", "TRIGGER_1", "TRIGGER_2"],
         )
         self.assertEqual(
             result["forecasts"][0]["uncertainty"]["historical_mae_m3s"],
@@ -215,7 +230,7 @@ class DischargePredictionServiceTests(unittest.TestCase):
         self.assertFalse(
             result["forecasts"][0]["rainfall_forecast_context"]["used_by_model"]
         )
-        self.assertIn("not flood predictions", result["source_limitation"])
+        self.assertIn("not a flood warning", result["source_limitation"])
 
 
 class PredictionEndpointTests(unittest.TestCase):
@@ -224,7 +239,7 @@ class PredictionEndpointTests(unittest.TestCase):
         cls.client = TestClient(api.app)
 
     def test_stale_data_endpoint_returns_insufficient_status(self):
-        station_id = api.get_stations()[0]["station"]
+        station_id = "River A"
         now = datetime.now(timezone.utc)
         bundle_fixture = DischargePredictionServiceTests(
             "test_missing_current_data_returns_insufficient_status"
@@ -245,6 +260,11 @@ class PredictionEndpointTests(unittest.TestCase):
             "rainfall_forecasts": [],
         }
         with (
+            patch.object(
+                api,
+                "get_stations",
+                return_value=[{"station": station_id}],
+            ),
             patch.object(api, "load_prediction_model", return_value=bundle),
             patch.object(
                 api.prediction_store,
@@ -270,7 +290,7 @@ class PredictionEndpointTests(unittest.TestCase):
         self.assertEqual(response.json()["forecasts"], [])
 
     def test_current_data_endpoint_returns_seven_discharge_estimates(self):
-        station_id = api.get_stations()[0]["station"]
+        station_id = "River A"
         now = datetime.now(timezone.utc)
         bundle_fixture = DischargePredictionServiceTests(
             "test_missing_current_data_returns_insufficient_status"
@@ -292,11 +312,17 @@ class PredictionEndpointTests(unittest.TestCase):
         thresholds = {
             "p90_discharge": 90.0,
             "p95_discharge": 100.0,
+            "p99_discharge": 120.0,
             "history_count": 100,
             "history_start": date(2001, 1, 1),
             "history_end": date(2025, 12, 31),
         }
         with (
+            patch.object(
+                api,
+                "get_stations",
+                return_value=[{"station": station_id}],
+            ),
             patch.object(
                 api,
                 "load_prediction_model",

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   Area,
   AreaChart,
@@ -9,6 +10,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+
+import { getDistrictDroughtTriggers } from './apiClient'
+import { TriggerDetails, TriggerLegend } from './TriggerUI'
 
 function formatMonth(value, options) {
   return new Date(`${value}-01T00:00:00`).toLocaleDateString(
@@ -32,6 +36,29 @@ function MetricCard({ label, value, detail }) {
 }
 
 function RainfallAnalysis({ summary, daily, monthly }) {
+  const [districtTriggers, setDistrictTriggers] = useState([])
+  const [triggerLoading, setTriggerLoading] = useState(true)
+  const [triggerError, setTriggerError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getDistrictDroughtTriggers({ signal: controller.signal })
+      .then((result) => {
+        setDistrictTriggers(Array.isArray(result?.districts) ? result.districts : [])
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') {
+          setTriggerError(error.message)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setTriggerLoading(false)
+        }
+      })
+    return () => controller.abort()
+  }, [])
+
   const maximumDailyCellValue = daily.reduce(
     (maximum, item) =>
       Number.isFinite(item.maximum_rainfall_mm)
@@ -240,6 +267,33 @@ function RainfallAnalysis({ summary, daily, monthly }) {
           </div>
         </article>
       </section>
+
+      <TriggerLegend />
+      <article className="panel trigger-chart-panel">
+        <div className="panel-heading">
+          <div>
+            <h3>District drought triggers</h3>
+            <p>Reason values and baseline years for each district.</p>
+          </div>
+        </div>
+        {triggerLoading ? (
+          <p>Loading district drought indicators...</p>
+        ) : triggerError ? (
+          <p className="api-error" role="alert">{triggerError}</p>
+        ) : districtTriggers.length > 0 ? (
+          <div className="trigger-chart-list">
+            {districtTriggers.map((district) => (
+              <TriggerDetails
+                key={district.shape_id}
+                trigger={district}
+                title={district.display_label}
+              />
+            ))}
+          </div>
+        ) : (
+          <p>No district trigger records are available.</p>
+        )}
+      </article>
 
       <section className="panel dataset-information">
         <div className="panel-heading">

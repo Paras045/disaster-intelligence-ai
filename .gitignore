@@ -11,10 +11,6 @@ venv/
 # Build outputs
 target/
 
-# Data files
-ml-service/datasets/raw/
-ml-service/datasets/processed/
-
 # Model artifacts
 *.pkl
 *.joblib
@@ -47,3 +43,7 @@ frontend/build/
 !*.tfvars.example
 infra/terraform/backend.hcl
 infra/terraform/app-config.secret.json
+
+hs_err_pid*.log
+replay_pid*.log
+frontend/.tsupgrader/

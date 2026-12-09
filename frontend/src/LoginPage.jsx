@@ -55,10 +55,10 @@ function LoginPage() {
       <section className="login-panel">
         <div className="brand-icon login-brand-icon">DI</div>
         <p className="login-eyebrow">DISASTER INTELLIGENCE PLATFORM</p>
-        <h1>Sign in</h1>
+        <h1>Staff login</h1>
         <p className="login-description">
-          Use your core-service account. Your role is read from the signed
-          access token and controls which workspace pages are available.
+          Staff accounts are created by a command administrator. Public users
+          can use the coordination app without signing in.
         </p>
         <form className="operations-form login-form" onSubmit={handleSubmit}>
           <label>
@@ -89,7 +89,7 @@ function LoginPage() {
             <p className="form-error" role="alert">{error || sessionError}</p>
           )}
           <button type="submit" className="primary-button" disabled={submitting}>
-            {submitting ? 'Signing in...' : 'Sign in'}
+            {submitting ? 'Signing in...' : 'Staff login'}
           </button>
         </form>
         <p className="login-footnote">

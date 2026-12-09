@@ -21,6 +21,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 import java.util.List;
 
@@ -65,6 +66,7 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             ObjectMapper objectMapper,
+            PublicApiRateLimitFilter publicApiRateLimitFilter,
             @Qualifier("accessJwtDecoder") JwtDecoder accessJwtDecoder,
             JwtAuthenticationConverter jwtAuthenticationConverter
     ) throws Exception {
@@ -77,6 +79,12 @@ public class SecurityConfig {
                         .requestMatchers("/health", "/api/auth/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/sos", "/api/sos").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/shelters/nearby").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/analytics/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/analytics/predict/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/alerts").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/public/check-ins/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/public/uploads").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/public/incidents/map").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, exception) ->
@@ -110,6 +118,10 @@ public class SecurityConfig {
                         .jwt(jwt -> jwt
                                 .decoder(accessJwtDecoder)
                                 .jwtAuthenticationConverter(jwtAuthenticationConverter)))
+                .addFilterBefore(
+                        publicApiRateLimitFilter,
+                        UsernamePasswordAuthenticationFilter.class
+                )
                 .build();
     }
 }

@@ -11,6 +11,7 @@ import pandas as pd
 import xarray as xr
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from shapely.geometry import Point, mapping
 
 from src.forecasting.errors import PredictionStoreUnavailable
 from src.forecasting.features import load_discharge_data
@@ -19,12 +20,20 @@ from src.forecasting.prediction import (
     compute_station_thresholds,
 )
 from src.forecasting.prediction_store import PostgresPredictionStore
+from src.districts import aggregate_rainfall_by_district, load_districts
+from src.drought import assess_district_rainfall
 from src.live_feed.errors import LiveStoreUnavailable
 from src.live_feed.job import LiveFeedJob
 from src.live_feed.models import StationLocation
 from src.live_feed.open_meteo import OpenMeteoAdapter
 from src.live_feed.scheduler import LiveFeedScheduler
 from src.live_feed.store import PostgresLiveStore
+from src.triggers import (
+    DROUGHT_LABEL,
+    DroughtTriggerConfig,
+    FloodTriggerConfig,
+    classify_flood,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -85,6 +94,8 @@ PREDICTION_MAX_DATA_AGE_SECONDS = _environment_integer(
     36 * 60 * 60,
 )
 THRESHOLD_SOURCE = "maharashtra_river_discharge.csv"
+FLOOD_TRIGGER_CONFIG = FloodTriggerConfig.from_env()
+DROUGHT_TRIGGER_CONFIG = DroughtTriggerConfig.from_env()
 
 
 @lru_cache(maxsize=1)
@@ -450,7 +461,7 @@ def predict_station_discharge(station_id: str):
             normalized_station_id,
             THRESHOLD_SOURCE,
         )
-        if thresholds is None:
+        if thresholds is None or thresholds.get("p99_discharge") is None:
             calculated = historical_discharge_thresholds()
             prediction_store.upsert_thresholds(
                 calculated,
@@ -488,6 +499,403 @@ def predict_station_discharge(station_id: str):
             status_code=503,
             detail="Station discharge forecast could not be generated",
         ) from error
+
+
+@app.get("/api/triggers/flood/stations/{station_id}")
+def get_flood_station_trigger(station_id: str):
+    normalized_station_id = station_id.strip()
+    prediction = predict_station_discharge(normalized_station_id)
+    forecast_rows = prediction.get("forecasts", [])
+    thresholds = None
+    if forecast_rows:
+        threshold_values = forecast_rows[0].get("thresholds_m3s", {})
+        thresholds = {
+            "p90_discharge": threshold_values.get("p90"),
+            "p95_discharge": threshold_values.get("p95"),
+            "p99_discharge": threshold_values.get("p99"),
+        }
+    forecasts = []
+    for row in forecast_rows:
+        rainfall = row.get("rainfall_forecast_context")
+        forecasts.append({
+            "forecast_date": row.get("forecast_date"),
+            "discharge_m3s": row.get("discharge_m3s"),
+            "data_age_seconds": prediction.get(
+                "current_data", {}
+            ).get("data_age_seconds"),
+            "is_stale": prediction.get("status")
+            != "experimental_forecast",
+            "rainfall_forecast": (
+                {
+                    "rainfall_mm": rainfall.get("rainfall_mm"),
+                    "data_age_seconds": rainfall.get("data_age_seconds"),
+                    "is_stale": rainfall.get("is_stale", True),
+                }
+                if rainfall is not None
+                else None
+            ),
+        })
+    current = prediction.get("current_data")
+    current_for_trigger = (
+        {
+            "discharge_m3s": current.get("discharge_m3s"),
+            "data_age_seconds": current.get("data_age_seconds"),
+            "is_stale": current.get("is_stale", True),
+        }
+        if current is not None
+        else None
+    )
+    result = classify_flood(
+        current_for_trigger,
+        forecasts,
+        thresholds,
+        FLOOD_TRIGGER_CONFIG,
+    )
+    return {
+        **result,
+        "station_id": normalized_station_id,
+        "current_data": current,
+        "model": prediction.get("model"),
+        "forecasts": forecast_rows[:3],
+    }
+
+
+def _drought_district_assessments(
+    now: datetime | None = None,
+) -> list[dict[str, object]]:
+    try:
+        rainfall = load_rainfall_data()
+        districts = load_districts()
+        aggregated = aggregate_rainfall_by_district(rainfall, districts)
+        daily_discharge, coordinates = load_discharge_data(DATA_FILE)
+    except (OSError, ValueError) as error:
+        LOGGER.exception("Drought source data could not be loaded")
+        raise HTTPException(
+            status_code=503,
+            detail="District drought source data is temporarily unavailable",
+        ) from error
+
+    computed_at = now or datetime.now(timezone.utc)
+    station_ids = coordinates["station"].astype(str).tolist()
+    try:
+        live_by_station = prediction_store.read_latest_discharges(
+            station_ids,
+            computed_at.date(),
+        )
+    except PredictionStoreUnavailable:
+        LOGGER.warning("Current discharge data is unavailable for drought triggers")
+        live_by_station = {}
+
+    station_contexts = []
+    for row in coordinates.itertuples(index=False):
+        point = Point(float(row.longitude), float(row.latitude))
+        district = next(
+            (
+                item for item in districts
+                if item["geometry"].covers(point)
+            ),
+            None,
+        )
+        if district is None:
+            continue
+        history = daily_discharge.loc[
+            daily_discharge["station"].astype(str) == str(row.station)
+        ]
+        start_month = DROUGHT_TRIGGER_CONFIG.season_start_month
+        end_month = DROUGHT_TRIGGER_CONFIG.season_end_month
+        if start_month <= end_month:
+            seasonal = history.loc[
+                history["date"].dt.month.between(start_month, end_month)
+            ]
+        else:
+            seasonal = history.loc[
+                (history["date"].dt.month >= start_month)
+                | (history["date"].dt.month <= end_month)
+            ]
+        history_years = int(seasonal["date"].dt.year.nunique())
+        p10 = (
+            float(seasonal["discharge"].quantile(0.10))
+            if history_years
+            else None
+        )
+        live = live_by_station.get(str(row.station))
+        live_serialized = (
+            _serialize_daily_value(
+                live,
+                "discharge",
+                computed_at,
+                DROUGHT_TRIGGER_CONFIG.maximum_data_age_seconds,
+            )
+            if live is not None
+            else None
+        )
+        valid = (
+            history_years
+            >= DROUGHT_TRIGGER_CONFIG.station_low_flow_minimum_years
+            and p10 is not None
+            and live_serialized is not None
+            and not live_serialized["is_stale"]
+        )
+        station_contexts.append({
+            "station_id": str(row.station),
+            "district_shape_id": district["shape_id"],
+            "history_years": history_years,
+            "p10_discharge_m3s": p10,
+            "current_discharge_m3s": (
+                float(live_serialized["discharge"])
+                if valid and live_serialized["discharge"] is not None
+                else None
+            ),
+            "data_age_seconds": (
+                live_serialized["data_age_seconds"]
+                if live_serialized is not None
+                else None
+            ),
+            "valid": valid,
+        })
+
+    results = []
+    for district in districts:
+        area = aggregated[district["shape_id"]]
+        rain_assessment = assess_district_rainfall(
+            area["daily_rainfall"],
+            area["cell_count"],
+            DROUGHT_TRIGGER_CONFIG,
+            computed_at,
+        )
+        member_stations = [
+            item for item in station_contexts
+            if item["district_shape_id"] == district["shape_id"]
+        ]
+        valid_stations = [item for item in member_stations if item["valid"]]
+        low_stations = [
+            item for item in valid_stations
+            if item["current_discharge_m3s"] < item["p10_discharge_m3s"]
+        ]
+        low_flow = (
+            True
+            if low_stations
+            else False
+            if member_stations and len(valid_stations) == len(member_stations)
+            else None
+        )
+        low_flow_years = (
+            min(item["history_years"] for item in valid_stations)
+            if valid_stations
+            else 0
+        )
+        flow_reasons = [
+            {
+                "name": "station_current_discharge_m3s",
+                "station_id": item["station_id"],
+                "value": item["current_discharge_m3s"],
+                "threshold": item["p10_discharge_m3s"],
+                "operator": "<",
+            }
+            for item in low_stations
+        ]
+        station_assessments = []
+        for item in member_stations:
+            station_age_values = [
+                value for value in (rain_assessment["data_age_seconds"],
+                                    item["data_age_seconds"])
+                if value is not None
+            ]
+            station_age = (
+                max(station_age_values) if len(station_age_values) == 2 else None
+            )
+            station_low_flow = (
+                item["current_discharge_m3s"] < item["p10_discharge_m3s"]
+                if item["valid"]
+                else None
+            )
+            station_flow_reasons = (
+                [{
+                    "name": "current_discharge_m3s",
+                    "value": item["current_discharge_m3s"],
+                    "threshold": item["p10_discharge_m3s"],
+                    "operator": "<",
+                }]
+                if station_low_flow
+                else []
+            )
+            station_trigger = classify_drought(
+                {
+                    "spi": rain_assessment["spi"],
+                    "spi_years": rain_assessment["spi_years"],
+                    "seasonal_rainfall_deficit_pct":
+                        rain_assessment["seasonal_rainfall_deficit_pct"],
+                    "deficit_years": rain_assessment["deficit_years"],
+                    "dry_spell_days": rain_assessment["dry_spell_days"],
+                    "low_flow": station_low_flow,
+                    "low_flow_history_years": item["history_years"],
+                    "low_flow_reason_values": station_flow_reasons,
+                    "data_age_seconds": station_age,
+                    "is_stale": rain_assessment["data_age_seconds"] is None
+                    or rain_assessment["data_age_seconds"]
+                    > DROUGHT_TRIGGER_CONFIG.maximum_data_age_seconds
+                    or item["data_age_seconds"] is None,
+                },
+                DROUGHT_TRIGGER_CONFIG,
+                computed_at,
+            )
+            station_assessments.append({
+                **station_trigger,
+                "station_id": item["station_id"],
+                "current_discharge_m3s": item["current_discharge_m3s"],
+                "seasonal_p10_m3s": item["p10_discharge_m3s"],
+                "low_flow_history_years": item["history_years"],
+            })
+        rain_age = rain_assessment["data_age_seconds"]
+        current_ages = [
+            item["data_age_seconds"]
+            for item in valid_stations
+            if item["data_age_seconds"] is not None
+        ]
+        age_values = ([rain_age] if rain_age is not None else []) + current_ages
+        data_age = max(age_values) if age_values else None
+        inputs = {
+            "spi": rain_assessment["spi"],
+            "spi_years": rain_assessment["spi_years"],
+            "seasonal_rainfall_deficit_pct":
+                rain_assessment["seasonal_rainfall_deficit_pct"],
+            "deficit_years": rain_assessment["deficit_years"],
+            "dry_spell_days": rain_assessment["dry_spell_days"],
+            "low_flow": low_flow,
+            "low_flow_history_years": low_flow_years,
+            "low_flow_reason_values": flow_reasons,
+            "data_age_seconds": data_age,
+            "is_stale": rain_age is None
+            or rain_age > DROUGHT_TRIGGER_CONFIG.maximum_data_age_seconds,
+        }
+        trigger = classify_drought(
+            inputs,
+            DROUGHT_TRIGGER_CONFIG,
+            computed_at,
+        )
+        results.append({
+            **rain_assessment,
+            **trigger,
+            "shape_id": district["shape_id"],
+            "display_name": district["display_name"],
+            "source_name_2021": district["source_name_2021"],
+            "centroid": {
+                "longitude": float(district["geometry"].centroid.x),
+                "latitude": float(district["geometry"].centroid.y),
+            },
+            "display_label": (
+                f'{district["display_name"]} '
+                f'({district["source_name_2021"]})'
+                if district["display_name"] != district["source_name_2021"]
+                else district["display_name"]
+            ),
+            "low_flow_station_count": len(member_stations),
+            "low_flow_stations_with_data": len(valid_stations),
+            "stations": station_assessments,
+        })
+    return results
+
+
+@app.get("/api/triggers/drought/districts")
+def get_district_drought_triggers():
+    return {
+        "hazard": "DROUGHT",
+        "label": DROUGHT_LABEL,
+        "districts": _drought_district_assessments(),
+    }
+
+
+@app.get("/api/districts")
+def get_district_boundaries():
+    try:
+        districts = load_districts()
+    except (OSError, ValueError) as error:
+        LOGGER.exception("District boundaries could not be loaded")
+        raise HTTPException(
+            status_code=503,
+            detail="District boundaries are temporarily unavailable",
+        ) from error
+
+    features = []
+    for district in districts:
+        display_name = district["display_name"]
+        source_name = district["source_name_2021"]
+        features.append({
+            "type": "Feature",
+            "id": district["shape_id"],
+            "properties": {
+                **district["properties"],
+                "shape_id": district["shape_id"],
+                "display_name": display_name,
+                "source_name_2021": source_name,
+                "display_label": (
+                    f"{display_name} ({source_name})"
+                    if display_name != source_name
+                    else display_name
+                ),
+            },
+            "geometry": mapping(district["geometry"]),
+        })
+    return {
+        "type": "FeatureCollection",
+        "name": "geoBoundaries-IND-ADM2-Maharashtra",
+        "features": features,
+    }
+
+
+@app.get("/api/triggers/drought/stations/{station_id}")
+def get_station_drought_trigger(station_id: str):
+    normalized_station_id = station_id.strip()
+    station = next(
+        (
+            item for item in get_stations()
+            if item["station"] == normalized_station_id
+        ),
+        None,
+    )
+    if station is None:
+        raise HTTPException(status_code=404, detail="Station not found")
+    if station["latitude"] is None or station["longitude"] is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Station coordinates are unavailable for drought assessment",
+        )
+    district_results = _drought_district_assessments()
+    district = next(
+        (
+            item for item in district_results
+            if any(
+                station_trigger["station_id"] == normalized_station_id
+                for station_trigger in item["stations"]
+            )
+        ),
+        None,
+    )
+    if district is None:
+        return {
+            "hazard": "DROUGHT",
+            "label": DROUGHT_LABEL,
+            "station_id": normalized_station_id,
+            "trigger_level": "INSUFFICIENT_DATA",
+            "trigger_label": "Insufficient data",
+            "color": "#94a3b8",
+            "reason_values": [],
+            "missing_inputs": ["district_mapping_for_station"],
+        }
+    station_trigger = next(
+        station_trigger
+        for station_trigger in district["stations"]
+        if station_trigger["station_id"] == normalized_station_id
+    )
+    return {
+        **station_trigger,
+        "district_shape_id": district["shape_id"],
+        "district_display_name": district["display_name"],
+        "district_source_name_2021": district["source_name_2021"],
+        "station_rainfall_method": (
+            "district mean of grid cells whose centres fall inside the district"
+        ),
+    }
 
 
 def _serialize_daily_value(

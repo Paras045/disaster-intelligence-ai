@@ -79,6 +79,18 @@ public class Alert {
         status = CLEARED;
     }
 
+    public void updateTrigger(
+            String dedupeKey,
+            String title,
+            String description,
+            String severity
+    ) {
+        this.dedupeKey = dedupeKey;
+        this.title = title;
+        this.description = description;
+        this.severity = severity;
+    }
+
     public String getTitle() {
         return title;
     }
@@ -105,5 +117,9 @@ public class Alert {
 
     public String getDedupeKey() {
         return dedupeKey;
+    }
+
+    public Instant getIssuedAt() {
+        return issuedAt;
     }
 }

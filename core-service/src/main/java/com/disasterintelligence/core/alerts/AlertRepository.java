@@ -41,4 +41,11 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
     );
 
     List<Alert> findByAlertTypeAndStatus(String alertType, String status);
+
+    java.util.Optional<Alert> findByDedupeKeyAndStatus(
+            String dedupeKey,
+            String status
+    );
+
+    List<Alert> findByStatusOrderByIssuedAtDesc(String status);
 }
