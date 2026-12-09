@@ -85,16 +85,24 @@ python -m pytest -q
 
 ## Core service and staff accounts
 
-The core service targets Java 17 and Spring Boot 3. To run or test it outside
-Compose, install Java 17 and Maven, then run from `core-service/`:
+The core service targets Java 17 and Spring Boot 3. A Java 17 JDK is required;
+the Maven wrapper downloads Maven 3.9.16 on its first run, so a separate Maven
+installation is not needed. Run from `core-service/`:
 
 ```powershell
 $env:MAVEN_OPTS = '-Xmx512m'
-mvn spring-boot:run
+.\mvnw.cmd spring-boot:run
 ```
 
-Run its JUnit suite separately with `mvn test`. Some integration tests use
-Testcontainers and require Docker. Staff can sign in as `COMMAND_ADMIN`,
+Run the JUnit suite with:
+
+```powershell
+$env:MAVEN_OPTS = '-Xmx512m'
+.\mvnw.cmd test
+```
+
+On macOS or Linux, use `./mvnw` in place of `mvnw.cmd`. Some integration tests
+use Testcontainers and require Docker. Staff can sign in as `COMMAND_ADMIN`,
 `RESCUE_TEAM`, or `SHELTER_MANAGER`. A command administrator creates staff
 accounts; public registration and citizen accounts are disabled. Development
 seed accounts are available only with the `dev` profile.
