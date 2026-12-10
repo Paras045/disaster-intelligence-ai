@@ -38,59 +38,31 @@ public class DevStaffUserSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments arguments) {
-        seed(
-                UserRole.COMMAND_ADMIN,
-                "DEV_COMMAND_ADMIN_EMAIL",
-                "DEV_COMMAND_ADMIN_PASSWORD",
-                "admin.local@example.test",
-                "local-admin-change-me-2026"
-        );
-        seed(
-                UserRole.RESCUE_TEAM,
-                "DEV_RESCUE_TEAM_EMAIL",
-                "DEV_RESCUE_TEAM_PASSWORD",
-                "rescue.local@example.test",
-                "local-rescue-change-me-2026"
-        );
-        seed(
-                UserRole.SHELTER_MANAGER,
-                "DEV_SHELTER_MANAGER_EMAIL",
-                "DEV_SHELTER_MANAGER_PASSWORD",
-                "shelter.local@example.test",
-                "local-shelter-change-me-2026"
-        );
-    }
+        String email = environment.getProperty("DEV_ADMIN_EMAIL");
+        String password = environment.getProperty("DEV_ADMIN_PASSWORD");
 
-    private void seed(
-            UserRole role,
-            String emailVariable,
-            String passwordVariable,
-            String defaultEmail,
-            String defaultPassword
-    ) {
-        String email = required(emailVariable, defaultEmail)
-                .trim()
-                .toLowerCase(Locale.ROOT);
-        String password = required(passwordVariable, defaultPassword);
-        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new IllegalStateException(passwordVariable + " exceeds BCrypt's byte limit");
+        if (email == null || email.isBlank()) {
+            LOGGER.warn("DEV_ADMIN_EMAIL not set; skipping COMMAND_ADMIN seeding");
+            return;
         }
-        if (users.existsByEmail(email)) {
+        if (password == null || password.isBlank()) {
+            LOGGER.warn("DEV_ADMIN_PASSWORD not set; skipping COMMAND_ADMIN seeding");
+            return;
+        }
+
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalStateException("DEV_ADMIN_PASSWORD exceeds BCrypt's byte limit");
+        }
+        if (users.existsByEmail(normalizedEmail)) {
+            LOGGER.info("Dev-only COMMAND_ADMIN account {} already exists", normalizedEmail);
             return;
         }
         users.save(new UserAccount(
-                email,
+                normalizedEmail,
                 passwordEncoder.encode(password),
-                role
+                UserRole.COMMAND_ADMIN
         ));
-        LOGGER.info("Created dev-only {} account {}", role, email);
-    }
-
-    private String required(String variable, String defaultValue) {
-        String value = environment.getProperty(variable, defaultValue);
-        if (value == null || value.isBlank()) {
-            throw new IllegalStateException(variable + " must not be blank");
-        }
-        return value;
+        LOGGER.info("Created dev-only COMMAND_ADMIN account {}", normalizedEmail);
     }
 }

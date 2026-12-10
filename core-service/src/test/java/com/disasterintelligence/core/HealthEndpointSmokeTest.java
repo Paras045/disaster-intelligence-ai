@@ -27,7 +27,7 @@ class HealthEndpointSmokeTest {
 
     @Test
     void healthEndpointReportsUpWithoutAuthentication() throws Exception {
-        mockMvc.perform(get("/health"))
+        mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
     }

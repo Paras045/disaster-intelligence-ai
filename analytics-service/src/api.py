@@ -812,6 +812,34 @@ def get_district_drought_triggers():
     }
 
 
+@app.get("/api/triggers/drought/areas/{shape_id}")
+def get_area_drought_trigger(shape_id: str):
+    """Get drought trigger assessment for a specific district area by shape_id."""
+    normalized_shape_id = shape_id.strip()
+    district_results = _drought_district_assessments()
+    district = next(
+        (item for item in district_results if item["shape_id"] == normalized_shape_id),
+        None,
+    )
+    if district is None:
+        raise HTTPException(status_code=404, detail="District area not found")
+    return {
+        "hazard": "DROUGHT",
+        "label": DROUGHT_LABEL,
+        "shape_id": district["shape_id"],
+        "display_name": district["display_name"],
+        "source_name_2021": district["source_name_2021"],
+        "trigger_level": district["trigger_level"],
+        "trigger_label": district["trigger_label"],
+        "color": district["color"],
+        "reason_values": district["reason_values"],
+        "missing_inputs": district["missing_inputs"],
+        "computed_at": district["computed_at"],
+        "centroid": district["centroid"],
+        "stations": district["stations"],
+    }
+
+
 @app.get("/api/districts")
 def get_district_boundaries():
     try:

@@ -405,4 +405,4 @@ def _dry_reason(dry_days: int, dry_threshold: int) -> list[dict[str, object]]:
         "value": dry_days,
         "threshold": dry_threshold,
         "operator": ">",
-    }]          
+    }]

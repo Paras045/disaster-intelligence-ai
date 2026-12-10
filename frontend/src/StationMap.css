@@ -162,3 +162,9 @@
     height: 320px;
   }
 }
+
+@media (max-width: 400px) {
+  .station-map {
+    height: 280px;
+  }
+}

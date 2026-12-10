@@ -73,11 +73,9 @@ sos:
 management:
   endpoints:
     web:
-      base-path: /
+      base-path: /actuator
       exposure:
         include: health
-      path-mapping:
-        health: health
   endpoint:
     health:
       show-details: never

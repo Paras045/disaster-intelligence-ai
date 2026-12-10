@@ -121,3 +121,10 @@
     width: 100%;
   }
 }
+
+@media (max-width: 400px) {
+  .risk-map {
+    height: min(55vh, 480px);
+    min-height: 300px;
+  }
+}

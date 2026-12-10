@@ -107,6 +107,36 @@ use Testcontainers and require Docker. Staff can sign in as `COMMAND_ADMIN`,
 accounts; public registration and citizen accounts are disabled. Development
 seed accounts are available only with the `dev` profile.
 
+### Local development staff login
+
+When running with Docker Compose locally (or with the `dev` Spring profile
+outside Docker), a single `COMMAND_ADMIN` account is seeded on startup if
+`DEV_ADMIN_EMAIL` and `DEV_ADMIN_PASSWORD` are set in your `.env` file. The
+account is created idempotently (only once) and the password is BCrypt-hashed.
+
+- **Staff login page**: `http://localhost:5173/login` (or the core service
+  `/api/auth/login` endpoint directly)
+- **Email**: set via `DEV_ADMIN_EMAIL` in `.env` (default in `.env.example` is
+  `admin@local.test`)
+- **Password**: set via `DEV_ADMIN_PASSWORD` in `.env` — use a generated strong
+  random password of at least 16 characters. Do not use a guessable password.
+  **Never use this account outside local development.**
+
+To create your local `.env` with a secure password:
+
+```powershell
+Copy-Item .env.example .env
+# Edit .env and set DEV_ADMIN_PASSWORD to a generated 24+ character secret
+```
+
+If `DEV_ADMIN_PASSWORD` is not set or is blank, no account is created and a
+warning is logged.
+
+**Production note**: In production (no `dev` profile), staff accounts are
+created only by an existing `COMMAND_ADMIN` via `POST /api/admin/users`. The
+development seeder does not run outside the `dev` profile and must not be used
+in deployed environments.
+
 ## Public and staff access
 
 Public app pages do not require an account: the map, forecasts, flood and

@@ -264,4 +264,4 @@ def assess_district_rainfall(
         "latest_rainfall_date": (
             latest.date().isoformat() if latest is not None else None
         ),
-    }          
+    }

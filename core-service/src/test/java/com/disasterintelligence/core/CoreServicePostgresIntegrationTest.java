@@ -128,9 +128,25 @@ class CoreServicePostgresIntegrationTest {
 
     @Test
     void healthEndpointReportsUpWithoutAuthentication() throws Exception {
-        mockMvc.perform(get("/health"))
+        mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void actuatorHealthDetailEndpointsRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/actuator/health/details"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void otherActuatorEndpointsRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/actuator/env"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/actuator/beans"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/actuator/metrics"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -550,5 +566,71 @@ class CoreServicePostgresIntegrationTest {
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    @Test
+    void hashColumnsUseVarcharNotChar() {
+        // Verify that hash columns are VARCHAR(64) not CHAR(64) to match entity @Column(length = 64)
+        // This catches schema mismatches that would cause Hibernate validation failures at startup
+        String checkInsPhoneRefHashType = jdbcTemplate.queryForObject(
+                "SELECT data_type FROM information_schema.columns " +
+                "WHERE table_name = 'check_ins' AND column_name = 'phone_reference_hash'",
+                String.class
+        );
+        assertEquals("character varying", checkInsPhoneRefHashType,
+                "check_ins.phone_reference_hash should be VARCHAR not CHAR");
+
+        String checkInsNamePhoneHashType = jdbcTemplate.queryForObject(
+                "SELECT data_type FROM information_schema.columns " +
+                "WHERE table_name = 'check_ins' AND column_name = 'name_phone_hash'",
+                String.class
+        );
+        assertEquals("character varying", checkInsNamePhoneHashType,
+                "check_ins.name_phone_hash should be VARCHAR not CHAR");
+
+        String lookupPhoneHashType = jdbcTemplate.queryForObject(
+                "SELECT data_type FROM information_schema.columns " +
+                "WHERE table_name = 'public_checkin_lookup_attempts' AND column_name = 'phone_hash'",
+                String.class
+        );
+        assertEquals("character varying", lookupPhoneHashType,
+                "public_checkin_lookup_attempts.phone_hash should be VARCHAR not CHAR");
+
+        String lookupIpHashType = jdbcTemplate.queryForObject(
+                "SELECT data_type FROM information_schema.columns " +
+                "WHERE table_name = 'public_checkin_lookup_attempts' AND column_name = 'ip_hash'",
+                String.class
+        );
+        assertEquals("character varying", lookupIpHashType,
+                "public_checkin_lookup_attempts.ip_hash should be VARCHAR not CHAR");
+
+        // Also verify the character_maximum_length is 64 for all
+        Integer checkInsPhoneRefHashLength = jdbcTemplate.queryForObject(
+                "SELECT character_maximum_length FROM information_schema.columns " +
+                "WHERE table_name = 'check_ins' AND column_name = 'phone_reference_hash'",
+                Integer.class
+        );
+        assertEquals(64, checkInsPhoneRefHashLength);
+
+        Integer checkInsNamePhoneHashLength = jdbcTemplate.queryForObject(
+                "SELECT character_maximum_length FROM information_schema.columns " +
+                "WHERE table_name = 'check_ins' AND column_name = 'name_phone_hash'",
+                Integer.class
+        );
+        assertEquals(64, checkInsNamePhoneHashLength);
+
+        Integer lookupPhoneHashLength = jdbcTemplate.queryForObject(
+                "SELECT character_maximum_length FROM information_schema.columns " +
+                "WHERE table_name = 'public_checkin_lookup_attempts' AND column_name = 'phone_hash'",
+                Integer.class
+        );
+        assertEquals(64, lookupPhoneHashLength);
+
+        Integer lookupIpHashLength = jdbcTemplate.queryForObject(
+                "SELECT character_maximum_length FROM information_schema.columns " +
+                "WHERE table_name = 'public_checkin_lookup_attempts' AND column_name = 'ip_hash'",
+                Integer.class
+        );
+        assertEquals(64, lookupIpHashLength);
     }
 }

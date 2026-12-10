@@ -76,7 +76,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/health", "/api/auth/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/api/auth/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/sos", "/api/sos").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/shelters/nearby").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/analytics/**").permitAll()
