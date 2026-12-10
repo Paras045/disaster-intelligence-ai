@@ -615,6 +615,38 @@
   margin-top: 12px;
 }
 
+.not-available[role="status"] {
+  background: #eef2f7;
+  color: #64748b;
+}
+
+.not-available[role="alert"] {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.alert-summary {
+  padding: 16px;
+  background: #fff8f0;
+  border: 1px solid #f5e4bd;
+  border-radius: 10px;
+}
+
+.alert-value {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  color: #e18a39;
+  letter-spacing: -0.5px;
+}
+
+.alert-detail {
+  margin: 8px 0 0;
+  color: #9a6b2e;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .observation-dates {
   color: #8996a8;
   display: flex;

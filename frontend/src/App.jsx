@@ -59,7 +59,6 @@ import CheckInPage from './CheckInPage'
 import CitizenSosPage from './CitizenSosPage'
 import CommandCenterPage from './CommandCenterPage'
 import LoginPage from './LoginPage'
-import NotAvailableYet from './NotAvailableYet'
 import ShelterManagementPage from './ShelterManagementPage'
 import DistrictDroughtPage from './DistrictDroughtPage'
 import { TriggerDetails, TriggerLegend } from './TriggerUI'
@@ -200,19 +199,44 @@ function StatCard({ item }) {
   )
 }
 
-function AlertsPanel() {
+function AlertsPanel({ overviewAlert }) {
+  const isError = overviewAlert?.status === 'error'
+  const isLoading = overviewAlert?.status === 'loading'
+  const isReady = overviewAlert?.status === 'ready'
+
   return (
     <article className="panel alerts-panel">
       <div className="panel-heading">
         <div>
           <h3>Alerts</h3>
-          <p>Records are loaded only when the core-service API is available.</p>
+          <p>
+            {isError
+              ? overviewAlert.detail
+              : isLoading
+              ? 'Loading alert data...'
+              : overviewAlert.detail || 'Advisory data from public triggers or staff alert list'}
+          </p>
         </div>
       </div>
-      <NotAvailableYet
-        feature="Alert records"
-        explanation="The core service does not expose an alerts-list endpoint yet. No sample alert records are shown."
-      />
+      {isError ? (
+        <div className="not-available" role="alert">
+          <strong>Data unavailable</strong>
+          <p>{overviewAlert.detail}</p>
+        </div>
+      ) : isLoading ? (
+        <div className="not-available" role="status">
+          <p>Loading alert data...</p>
+        </div>
+      ) : isReady ? (
+        <div className="alert-summary">
+          <p className="alert-value">{overviewAlert.value}</p>
+          <p className="alert-detail">{overviewAlert.detail}</p>
+        </div>
+      ) : (
+        <div className="not-available" role="status">
+          <p>No alert data available</p>
+        </div>
+      )}
     </article>
   )
 }
@@ -445,7 +469,7 @@ function OverviewDashboard({
           <StationMap />
         </article>
 
-        <AlertsPanel />
+        <AlertsPanel overviewAlert={overviewAlert} />
       </section>
     </div>
   )
