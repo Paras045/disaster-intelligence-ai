@@ -28,6 +28,16 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r analytics-service/requirements-dev.txt
 
+      - name: Install ruff for linting
+        run: python -m pip install ruff
+
+      - name: Run ruff check (undefined names, etc.)
+        working-directory: analytics-service
+        run: python -m ruff check src/ tests/
+
+      - name: Run text file check
+        run: python scripts/check_text_files.py
+
       - name: Run analytics tests
         working-directory: analytics-service
         run: python -m pytest -q
@@ -78,7 +88,7 @@ jobs:
 
   deploy-demo:
     name: Build and deploy demo
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == "push" && github.ref == "refs/heads/main"
     needs:
       - analytics-tests
       - core-tests
@@ -88,7 +98,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_REGION: ${{ vars.AWS_REGION || "us-east-1" }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
       TF_IN_AUTOMATION: "true"
@@ -129,14 +139,14 @@ jobs:
         shell: bash
         run: |
           terraform output -json > "$RUNNER_TEMP/terraform-outputs.json"
-          output() { jq -er --arg name "$1" '.[$name].value' "$RUNNER_TEMP/terraform-outputs.json"; }
+          output() { jq -er --arg name "$1" ".[$name].value" "$RUNNER_TEMP/terraform-outputs.json"; }
           echo "account_id=$(output aws_account_id)" >> "$GITHUB_OUTPUT"
           echo "region=$(output aws_region)" >> "$GITHUB_OUTPUT"
           echo "core_repository=$(output core_ecr_repository_url)" >> "$GITHUB_OUTPUT"
           echo "analytics_repository=$(output analytics_ecr_repository_url)" >> "$GITHUB_OUTPUT"
           echo "frontend_bucket=$(output frontend_bucket_name)" >> "$GITHUB_OUTPUT"
           echo "distribution_id=$(output cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
-          echo "distribution_domain=$(output live_url | sed 's#^https://##')" >> "$GITHUB_OUTPUT"
+          echo "distribution_domain=$(output live_url | sed "s#^https://##")" >> "$GITHUB_OUTPUT"
           echo "instance_id=$(output application_instance_id)" >> "$GITHUB_OUTPUT"
           echo "db_host=$(output database_endpoint)" >> "$GITHUB_OUTPUT"
           echo "db_name=$(output database_name)" >> "$GITHUB_OUTPUT"
@@ -185,7 +195,7 @@ jobs:
           for attempt in $(seq 1 60); do
             state=$(aws ssm describe-instance-information \
               --filters "Key=InstanceIds,Values=${{ steps.infra.outputs.instance_id }}" \
-              --query 'InstanceInformationList[0].PingStatus' \
+              --query "InstanceInformationList[0].PingStatus" \
               --output text 2>/dev/null || true)
             if [ "$state" = "Online" ]; then
               exit 0
@@ -199,7 +209,7 @@ jobs:
         id: deploy
         shell: bash
         run: |
-          printf -v command '%q ' \
+          printf -v command "%q " \
             sudo /usr/local/bin/deploy-platform \
             "$CORE_IMAGE" \
             "$ANALYTICS_IMAGE" \
@@ -212,12 +222,12 @@ jobs:
             "https://${{ steps.infra.outputs.distribution_domain }}" \
             "${{ steps.infra.outputs.log_group }}" \
             "${{ steps.infra.outputs.region }}"
-          parameters=$(jq -cn --arg command "$command" '{commands: [$command]}')
+          parameters=$(jq -cn --arg command "$command" "{commands: [$command]}")
           command_id=$(aws ssm send-command \
             --instance-ids "${{ steps.infra.outputs.instance_id }}" \
             --document-name AWS-RunShellScript \
             --parameters "$parameters" \
-            --query 'Command.CommandId' \
+            --query "Command.CommandId" \
             --output text)
           echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
           for attempt in $(seq 1 90); do
@@ -232,7 +242,7 @@ jobs:
                 aws ssm get-command-invocation \
                   --command-id "$command_id" \
                   --instance-id "${{ steps.infra.outputs.instance_id }}" \
-                  --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
+                  --query "{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}" \
                   --output json
                 exit 1
                 ;;
@@ -249,7 +259,7 @@ jobs:
             --distribution-id "${{ steps.infra.outputs.distribution_id }}" \
             --paths "/*"
           for attempt in $(seq 1 30); do
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            status=$(curl --silent --output /dev/null --write-out "%{http_code}" \
               "https://${{ steps.infra.outputs.distribution_domain }}/health" || true)
             if [ "$status" = "200" ]; then
               echo "Live demo: https://${{ steps.infra.outputs.distribution_domain }}"

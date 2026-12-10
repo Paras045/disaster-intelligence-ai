@@ -42,6 +42,12 @@ services:
     depends_on:
       database:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 60s
 
   core-service:
     build:
@@ -75,9 +81,13 @@ services:
       database:
         condition: service_healthy
       analytics-service:
-        condition: service_started
-      localstack:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
 
   localstack:
     image: localstack/localstack:3.8.1
@@ -89,6 +99,8 @@ services:
       - "${LOCALSTACK_PORT:-4566}:4566"
     volumes:
       - localstack-data:/var/lib/localstack
+    profiles:
+      - aws
 
 volumes:
   postgres-data:

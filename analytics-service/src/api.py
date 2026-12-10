@@ -32,6 +32,7 @@ from src.triggers import (
     DROUGHT_LABEL,
     DroughtTriggerConfig,
     FloodTriggerConfig,
+    classify_drought,
     classify_flood,
 )
 
@@ -265,6 +266,12 @@ def root():
         "status": "running",
         "docs": "/docs",
     }
+
+
+@app.get("/health")
+def health():
+    """Lightweight health check that does not load datasets."""
+    return {"status": "ok"}
 
 
 @app.get("/api/summary")

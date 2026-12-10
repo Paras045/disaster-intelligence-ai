@@ -17,6 +17,12 @@ class ApiEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "running")
 
+    def test_health_endpoint_is_lightweight(self):
+        response = self.client.get("/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ok")
+
     def test_river_summary_has_expected_dataset_counts(self):
         response = self.client.get("/api/summary")
 
@@ -87,6 +93,154 @@ class ApiEndpointTests(unittest.TestCase):
         self.assertEqual(monthly[0]["month"], "2024-01")
         self.assertIn("average_daily_rainfall_mm", monthly[0])
         self.assertIn("peak_daily_average_rainfall_mm", monthly[0])
+
+    # --- Flood trigger routes ---
+
+    def test_flood_station_trigger_returns_200_with_correct_shape(self):
+        station = self.client.get("/api/stations").json()[0]["station"]
+        response = self.client.get(
+            f"/api/triggers/flood/stations/{quote(station, safe='')}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["hazard"], "FLOOD")
+        self.assertIn(data["trigger_level"], ["NONE", "TRIGGER_1", "TRIGGER_2", "TRIGGER_3", "INSUFFICIENT_DATA"])
+        self.assertIn("trigger_label", data)
+        self.assertIn("color", data)
+        self.assertIn("label", data)
+        self.assertIn("reason_values", data)
+        self.assertIn("missing_inputs", data)
+        self.assertIn("computed_at", data)
+        self.assertEqual(data["station_id"], station)
+        self.assertIn("current_data", data)
+        self.assertIn("model", data)
+        self.assertIn("forecasts", data)
+
+    def test_flood_station_trigger_unknown_station_returns_404(self):
+        response = self.client.get("/api/triggers/flood/stations/UNKNOWN_STATION_XYZ")
+
+        self.assertEqual(response.status_code, 404)
+
+    # --- Drought trigger routes ---
+
+    def test_drought_districts_summary_returns_200_with_correct_shape(self):
+        response = self.client.get("/api/triggers/drought/districts")
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["hazard"], "DROUGHT")
+        self.assertIn("label", data)
+        self.assertIn("districts", data)
+        self.assertIsInstance(data["districts"], list)
+        self.assertGreater(len(data["districts"]), 0)
+        district = data["districts"][0]
+        self.assertIn("shape_id", district)
+        self.assertIn("display_name", district)
+        self.assertIn("source_name_2021", district)
+        self.assertIn("trigger_level", district)
+        self.assertIn(district["trigger_level"], ["NONE", "TRIGGER_1", "TRIGGER_2", "TRIGGER_3", "INSUFFICIENT_DATA"])
+        self.assertIn("trigger_label", district)
+        self.assertIn("color", district)
+        self.assertIn("label", district)
+        self.assertIn("reason_values", district)
+        self.assertIn("missing_inputs", district)
+        self.assertIn("computed_at", district)
+        self.assertIn("centroid", district)
+        self.assertIn("stations", district)
+        self.assertIsInstance(district["stations"], list)
+
+    def test_drought_areas_endpoint_returns_200_with_correct_shape(self):
+        response = self.client.get("/api/triggers/drought/districts")
+        data = response.json()
+        shape_id = data["districts"][0]["shape_id"]
+
+        area_response = self.client.get(f"/api/triggers/drought/areas/{quote(shape_id, safe='')}")
+
+        self.assertEqual(area_response.status_code, 200)
+        area = area_response.json()
+        self.assertEqual(area["hazard"], "DROUGHT")
+        self.assertIn("trigger_level", area)
+        self.assertIn(area["trigger_level"], ["NONE", "TRIGGER_1", "TRIGGER_2", "TRIGGER_3", "INSUFFICIENT_DATA"])
+        self.assertIn("shape_id", area)
+        self.assertIn("display_name", area)
+        self.assertIn("stations", area)
+
+    def test_drought_areas_unknown_id_returns_404(self):
+        response = self.client.get("/api/triggers/drought/areas/UNKNOWN_SHAPE_ID")
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_drought_station_trigger_returns_200_with_correct_shape(self):
+        station = self.client.get("/api/stations").json()[0]["station"]
+        response = self.client.get(
+            f"/api/triggers/drought/stations/{quote(station, safe='')}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["hazard"], "DROUGHT")
+        self.assertIn(data["trigger_level"], ["NONE", "TRIGGER_1", "TRIGGER_2", "TRIGGER_3", "INSUFFICIENT_DATA"])
+        self.assertIn("trigger_label", data)
+        self.assertIn("color", data)
+        self.assertIn("label", data)
+        self.assertIn("reason_values", data)
+        self.assertIn("missing_inputs", data)
+        self.assertIn("computed_at", data)
+        self.assertEqual(data["station_id"], station)
+        self.assertIn("district_shape_id", data)
+        self.assertIn("district_display_name", data)
+        self.assertIn("district_source_name_2021", data)
+        self.assertIn("station_rainfall_method", data)
+        self.assertIn("current_discharge_m3s", data)
+        self.assertIn("seasonal_p10_m3s", data)
+        self.assertIn("low_flow_history_years", data)
+
+    def test_drought_station_trigger_unknown_station_returns_404(self):
+        response = self.client.get("/api/triggers/drought/stations/UNKNOWN_STATION_XYZ")
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_drought_station_trigger_insufficient_data_has_correct_shape(self):
+        """Test that a station with insufficient data returns INSUFFICIENT_DATA with proper structure."""
+        # Use a station that exists but may not have enough drought history
+        stations = self.client.get("/api/stations").json()
+        for station in stations[:5]:  # Check first few stations
+            response = self.client.get(
+                f"/api/triggers/drought/stations/{quote(station['station'], safe='')}"
+            )
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertEqual(data["hazard"], "DROUGHT")
+            # Should never invent values - either real trigger level or INSUFFICIENT_DATA
+            self.assertIn(data["trigger_level"], ["NONE", "TRIGGER_1", "TRIGGER_2", "TRIGGER_3", "INSUFFICIENT_DATA"])
+            if data["trigger_level"] == "INSUFFICIENT_DATA":
+                # Should have missing_inputs explaining why
+                self.assertIsInstance(data["missing_inputs"], list)
+                self.assertGreater(len(data["missing_inputs"]), 0)
+            # All required fields present
+            self.assertIn("reason_values", data)
+            self.assertIn("missing_inputs", data)
+            self.assertIn("computed_at", data)
+
+    def test_district_boundaries_returns_geojson_feature_collection(self):
+        response = self.client.get("/api/districts")
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "FeatureCollection")
+        self.assertIn("features", data)
+        self.assertIsInstance(data["features"], list)
+        self.assertGreater(len(data["features"]), 0)
+        feature = data["features"][0]
+        self.assertEqual(feature["type"], "Feature")
+        self.assertIn("properties", feature)
+        self.assertIn("geometry", feature)
+        props = feature["properties"]
+        self.assertIn("shape_id", props)
+        self.assertIn("display_name", props)
+        self.assertIn("source_name_2021", props)
+        self.assertIn("display_label", props)
 
 
 if __name__ == "__main__":
