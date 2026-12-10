@@ -47,10 +47,12 @@ import {
   getAnalyticsSummary,
   getActiveAlerts,
   getDailyRainfall,
+  getDistrictDroughtTriggers,
   getMonthlyRainfall,
   getRainfallSummary,
   getRecentDischarge,
 } from './apiClient'
+import { loadOverviewAlertCount } from './overviewAlerts'
 import { AuthProvider } from './auth/AuthContext'
 import { useAuth } from './auth/useAuth'
 import CheckInPage from './CheckInPage'
@@ -103,8 +105,8 @@ const stats = [
   },
   {
     title: 'Active Alerts',
-    value: 'Unavailable',
-    detail: 'Alert list endpoint is not available yet',
+    value: 'Loading...',
+    detail: 'Loading alert data',
     icon: ShieldAlert,
     color: 'orange',
   },
@@ -222,7 +224,14 @@ function OverviewDashboard({
   monthlyRainfall,
   dailyRainfall,
   apiError,
+  overviewAlert,
 }) {
+  const alertValue = overviewAlert.status === 'error'
+    ? 'Data unavailable'
+    : overviewAlert.status === 'loading'
+      ? 'Loading...'
+      : overviewAlert.value
+
   const actualValues = {
     'Monitoring Stations': summary?.total_stations,
     'Rainfall Monitoring': Number.isFinite(
@@ -231,7 +240,7 @@ function OverviewDashboard({
       ? `${rainfallSummary.average_rainfall_mm.toFixed(2)} mm`
       : 'Loading...',
     'River Discharge': summary?.total_records?.toLocaleString('en-IN'),
-    'Active Alerts': null,
+    'Active Alerts': alertValue,
   }
 
   const highestDailyCellRainfall = dailyRainfall.reduce(
@@ -271,6 +280,8 @@ function OverviewDashboard({
                     ? 'Mean grid-cell rainfall · 2024'
                     : item.title === 'River Discharge'
                       ? 'Historical discharge records'
+                      : item.title === 'Active Alerts'
+                        ? overviewAlert.detail
                       : item.detail,
             }}
           />
@@ -638,8 +649,43 @@ function AppShell() {
   const [rainfallSummary, setRainfallSummary] = useState(null)
   const [monthlyRainfall, setMonthlyRainfall] = useState([])
   const [dailyRainfall, setDailyRainfall] = useState([])
+  const [overviewAlert, setOverviewAlert] = useState({
+    status: 'loading',
+    audience: 'public',
+    detail: 'Loading public trigger data',
+  })
   const [apiError, setApiError] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  const isStaff = Boolean(session)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const audience = isStaff ? 'staff' : 'public'
+
+    loadOverviewAlertCount({
+      isStaff,
+      getActiveAlerts,
+      getDistrictDroughtTriggers,
+      signal: controller.signal,
+    })
+      .then((result) => {
+        setOverviewAlert({ status: 'ready', audience, ...result })
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') {
+          setOverviewAlert({
+            status: 'error',
+            audience,
+            detail: audience === 'staff'
+              ? 'Staff alert list could not be reached'
+              : 'Public trigger data could not be reached',
+          })
+        }
+      })
+
+    return () => controller.abort()
+  }, [isStaff])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -676,6 +722,16 @@ function AppShell() {
     (item) => item.path === location.pathname,
   )
   const activePage = activeItem?.name ?? 'Workspace'
+  const audience = isStaff ? 'staff' : 'public'
+  const visibleOverviewAlert = overviewAlert.audience === audience
+    ? overviewAlert
+    : {
+        status: 'loading',
+        audience,
+        detail: audience === 'staff'
+          ? 'Loading staff alert list'
+          : 'Loading public trigger data',
+      }
   const dashboardData = {
     summary,
     recentDischarge,
@@ -683,6 +739,7 @@ function AppShell() {
     monthlyRainfall,
     dailyRainfall,
     apiError,
+    overviewAlert: visibleOverviewAlert,
     apiConnected,
   }
 
